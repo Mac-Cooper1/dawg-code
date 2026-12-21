@@ -51,7 +51,7 @@ describe.each(THEMES)("a dawg's suggestion (%s)", (theme) => {
       const boxes = within(suggestion).getAllByRole("checkbox");
       expect(boxes.map((box) => box.closest("label")?.textContent)).toEqual([
         `Read the folder ${HOME}/code/tallyIt could read, not change anything`,
-        "Open the site tally.exampleWhere the download page is",
+        "Open the site tally.example, and let its commands reach itWhere the download page is",
         "Use the MCP server linearTo file what it finds",
       ]);
       for (const box of boxes) expect(box).not.toBeChecked();

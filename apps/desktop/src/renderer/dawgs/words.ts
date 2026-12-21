@@ -87,7 +87,7 @@ export const MODE_WORDS: Readonly<Record<DawgMode, string>> = {
   acceptEdits: "Also edits the folders you gave it. Asks before anything else.",
   plan: "Reads and plans; changes nothing",
   auto: "A safety check lets safe calls run; the rest ask",
-  dontAsk: "Only what rules allow; the rest is refused",
+  dontAsk: "Works in its own folder and does what your rules allow. The rest is refused.",
 };
 
 export const TOOL_GROUP_NAMES = {
@@ -185,8 +185,12 @@ export const WORDS = {
 
   // Milestone 17: the Workspace view. -------------------------------------------------------------
   itsHome: "Its home",
-  homeHint: (name: string) =>
-    `The folder ${name} works in. Its commands can change nothing outside it.`,
+  /** Milestone 20: `givenMore` once it may change a folder of the person's too. */
+  homeHint: (name: string, givenMore: boolean) =>
+    givenMore === true
+      ? `The folder ${name} works in. Outside it, its commands can change only the folders you let it change.`
+      : `The folder ${name} works in. Its commands can change nothing outside it.`,
+  homeHintShort: (name: string) => `The folder ${name} works in.`,
   reveal: "Reveal in Finder",
   measureAgain: "Measure again",
   measuring: "Measuring…",
@@ -336,16 +340,20 @@ export const WORDS = {
   folders: "Folders besides its own",
   foldersNone: "None. It works in its own folder.",
   sites: "Sites it opens without asking",
-  sitesNone: "None. It asks before it opens a new one.",
+  sitesNone: "None. It asks before it opens a new one, and its commands reach no site.",
   add: "Add…",
   addFolder: (name: string) => `Add a folder for ${name}`,
   addSite: (name: string) => `Add a site for ${name}`,
   site: "Site",
-  siteHint: "A name like example.com, or *.example.com for every name under it.",
+  siteHint:
+    "A name like example.com, or *.example.com for every name under it. Its commands can reach it too.",
   addIt: "Add",
   chooseFolder: (name: string) => `Choose a folder for ${name}`,
   readOnly: "Read only",
   canChange: "Can change",
+  /** Milestone 20: what letting it change a folder does to its commands, said where it is given. */
+  canChangeHint: (name: string) =>
+    `${name}’s commands then ask you first, unless its mode or your rules allow them.`,
   access: (folder: string) => `What it may do in ${folder}`,
   takeBack: (what: string) => `Take back ${what}`,
   takesBack: (name: string) => `Taking a grant back stops ${name}’s running commands at once.`,
@@ -372,8 +380,10 @@ export const WORDS = {
   writtenOutHere: "Written out: it held characters that hide or reorder text.",
   namedTools: (names: string) => `Named: ${names}`,
   grantFolder: (path: string, write: boolean) =>
-    write ? `Read and change the folder ${path}` : `Read the folder ${path}`,
-  grantHost: (host: string) => `Open the site ${host}`,
+    write
+      ? `Read and change the folder ${path}. Its commands then ask you first, unless its mode or your rules allow them.`
+      : `Read the folder ${path}`,
+  grantHost: (host: string) => `Open the site ${host}, and let its commands reach it`,
   grantMcp: (server: string) => `Use the MCP server ${server}`,
   made: (name: string) => `You made ${name}`,
   openTheChat: "Open the chat",

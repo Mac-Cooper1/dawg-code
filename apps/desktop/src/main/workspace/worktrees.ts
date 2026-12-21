@@ -280,7 +280,13 @@ export function createWorktreeService(options: WorktreeServiceOptions): Worktree
       }
 
       try {
-        await runGit(["worktree", "remove", realPath], { cwd: realTop, changes: true });
+        const common = await runGit(["rev-parse", "--git-common-dir"], { cwd: realTop });
+        const commonDir = path.resolve(realTop, common.stdout.toString("utf8").trim());
+        await runGit(["worktree", "remove", realPath], {
+          cwd: realTop,
+          changes: true,
+          within: { writes: [realPath], commonDir },
+        });
       } catch (error) {
         const why = error instanceof GitError ? firstLine(error.stderr) : String(error);
         return { removed: false, reason: `Git could not remove it: ${why}` };

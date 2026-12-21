@@ -6,11 +6,19 @@
  * Sandbox review (2026-12-17): main asks git about a project unasked (the Changes pane, the file
  * list, the branches), and git runs what a repository's settings name. So a question runs in
  * dawg-code's own read-only sandbox (@dawg/engine/own-git). What the person asked for with a click
- * and changes the repository (`changes: true`: a session's worktree made or removed, a file put
- * back) runs as their own git would, its hooks and filters included.
+ * and changes the repository (`changes: true`: a session's worktree made, a file put back) runs as
+ * their own git would, its hooks and filters included. Removing a worktree runs no hook, and is held
+ * to the worktree (`within`): git follows a folder swapped for a link meanwhile, which something a
+ * command of the session left running could do (@dawg/engine's sandbox/remove-folder.ts).
  */
 import { execFile } from "node:child_process";
-import { changeGit, type GitCommand, READ_GIT_ENV, withReadGit } from "@dawg/engine/own-git";
+import {
+  type ChangeWithin,
+  changeGit,
+  type GitCommand,
+  READ_GIT_ENV,
+  withReadGit,
+} from "@dawg/engine/own-git";
 
 /** Variables a parent git (a hook, `git rebase -x`) sets, which would redirect our git. */
 const INHERITED_GIT_VARIABLES = [
@@ -52,6 +60,8 @@ export interface GitOptions {
   input?: string;
   /** It changes the repository, because the person asked (see above). Otherwise it only reads. */
   changes?: boolean;
+  /** With `changes`: the only folders it may write, on a Mac. Absent: as the person's own git. */
+  within?: ChangeWithin;
   /** Exit codes that are answers, not failures (`check-ignore` exits 1 when nothing matched). */
   okCodes?: readonly number[];
   timeoutMs?: number;
@@ -73,7 +83,12 @@ export async function runGit(args: readonly string[], options: GitOptions): Prom
       runCommand(command, args, options, { ...gitEnv(), ...READ_GIT_ENV }),
     );
   }
-  return runCommand(await changeGit(args, null), args, options, gitEnv());
+  const command = await changeGit(args, options.within ?? null);
+  try {
+    return await runCommand(command, args, options, gitEnv());
+  } finally {
+    await command.done();
+  }
 }
 
 function runCommand(

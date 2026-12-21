@@ -8,19 +8,23 @@ import { execFileSync } from "node:child_process";
 interface Running {
   pid: number;
   parent: number;
+  /** When it began, as `ps` writes it. */
+  began: string;
   command: string;
 }
 
 function running(): Running[] {
-  const listed = execFileSync("/bin/ps", ["-A", "-ww", "-o", "pid=,ppid=,command="], {
+  const listed = execFileSync("/bin/ps", ["-A", "-ww", "-o", "pid=,ppid=,lstart=,command="], {
     encoding: "utf8",
     maxBuffer: 16 * 1024 * 1024,
+    env: { LC_ALL: "C", TZ: "UTC" },
   });
   return listed.split("\n").flatMap((line) => {
-    const [, pid, parent, command] = /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(line) ?? [];
+    const [, pid, parent, began, command] =
+      /^\s*(\d+)\s+(\d+)\s+(\w+\s+\w+\s+\w+\s+[\d:]+\s+\d+)\s+(.*)$/.exec(line) ?? [];
     return pid === undefined
       ? []
-      : [{ pid: Number(pid), parent: Number(parent), command: command ?? "" }];
+      : [{ pid: Number(pid), parent: Number(parent), began: began ?? "", command: command ?? "" }];
   });
 }
 
@@ -53,4 +57,23 @@ export function leftOver(before: readonly Running[], dataRoot: string): string[]
         (one.command.includes(dataRoot) && !one.command.startsWith("/bin/ps")),
     )
     .map((one) => `${one.pid} ${one.command.slice(0, 160)}`);
+}
+
+/**
+ * Ends those of them that still run: only what the app under test started, and only while its id,
+ * its start and its command are what they were then.
+ */
+export function endLeftOver(before: readonly Running[]): void {
+  const now = running();
+  for (const old of before) {
+    const same = now.some(
+      (one) => one.pid === old.pid && one.began === old.began && one.command === old.command,
+    );
+    if (!same || old.pid === process.pid) continue;
+    try {
+      process.kill(old.pid, "SIGKILL");
+    } catch {
+      // It ended meanwhile.
+    }
+  }
 }

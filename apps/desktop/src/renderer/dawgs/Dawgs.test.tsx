@@ -227,7 +227,7 @@ describe.each(THEMES)("the Dawgs tab (%s)", (theme) => {
       within(folders).getByRole("button", { name: "What it may do in ~/code/tally: Read only" }),
     ).toBeInTheDocument();
     expect(screen.getByRole("list", { name: "Sites it opens without asking" })).toHaveTextContent(
-      "None. It asks before it opens a new one.",
+      "None. It asks before it opens a new one, and its commands reach no site.",
     );
 
     // Take back the folder and the server; give a site. Nothing is sent until Save.

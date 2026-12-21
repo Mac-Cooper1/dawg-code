@@ -8,7 +8,13 @@
  * Opened by `actions.reviewProjectCode(projectDir)`, and on its own when a session's project
  * has code waiting (see actions.ts). Shown while the store's `trustReview` is set.
  */
-import type { CompatItem } from "@dawg/protocol";
+import {
+  type CompatItem,
+  DAWG_FOLDER_CODE,
+  dawgFolderNotes,
+  dawgFolderText,
+  inDawgFolder,
+} from "@dawg/protocol";
 import { Dialog } from "radix-ui";
 import { run } from "../app/run.ts";
 import { shortenPath } from "../lib/format.ts";
@@ -45,6 +51,8 @@ export function codeWords(items: readonly CompatItem[]): string {
 export function trustTitle(review: TrustReview): string {
   const name = review.projectName;
   if (review.phase === "loading") return `Checking ${name}`;
+  // Nothing is known of it, so nothing is said of it: not that nothing there needs approval.
+  if (review.notRead === true) return "Nothing to review yet";
   const approval = review.approval;
   if (approval === null || approval.items.length === 0) return `Nothing in ${name} needs approval`;
   const words = codeWords(approval.items);
@@ -81,7 +89,18 @@ export function newSinceApproval(items: readonly CompatItem[]): (item: CompatIte
   return (item) => mixed && item.status === "needs-approval";
 }
 
-function ItemRow({ item, homeDir, fresh }: { item: CompatItem; homeDir: string; fresh: boolean }) {
+function ItemRow(props: {
+  item: CompatItem;
+  homeDir: string;
+  fresh: boolean;
+  /** "Rex’s folder", for what a dawg's own folder holds. */
+  dawgFolder: string | null;
+}) {
+  const { item, homeDir, fresh, dawgFolder } = props;
+  const { notes, from } =
+    dawgFolder === null
+      ? { notes: item.notes, from: sourceLabel(item.source) }
+      : ofDawgFolder(item, dawgFolder);
   return (
     <li className={styles.item}>
       <div className={styles.itemHead}>
@@ -89,19 +108,30 @@ function ItemRow({ item, homeDir, fresh }: { item: CompatItem; homeDir: string; 
         <code className={styles.name}>{item.name}</code>
         {fresh && <Tag tone="accent">New</Tag>}
       </div>
-      {item.notes.length > 0 && (
+      {notes.length > 0 && (
         <ul className={styles.notes}>
-          {item.notes.map((note) => (
+          {notes.map((note) => (
             <li key={note}>{note}</li>
           ))}
         </ul>
       )}
       <p className={styles.source}>
         <code className={styles.path}>{shortenPath(item.source.path, homeDir)}</code>
-        <span> · {sourceLabel(item.source)}</span>
+        <span> · {from}</span>
       </p>
     </li>
   );
+}
+
+/** An item of a dawg's own folder (Phase 6, milestone 20; @dawg/protocol's dawg-folder-code.ts). */
+function ofDawgFolder(item: CompatItem, folder: string): { notes: string[]; from: string } {
+  const label = sourceLabel(item.source);
+  return {
+    notes: dawgFolderNotes(folder, item),
+    from: inDawgFolder(item.source)
+      ? DAWG_FOLDER_CODE.file(label.split(",")[0] ?? label, folder)
+      : label,
+  };
 }
 
 export interface TrustDialogProps {
@@ -142,8 +172,14 @@ export function TrustDialog({ review, homeDir, onApprove, onDismiss }: TrustDial
               {review.phase === "loading" ? (
                 <p className={styles.loading}>
                   <Spinner size={12} />
-                  Reading the project’s setup…
+                  {review.ofDawg === true
+                    ? DAWG_FOLDER_CODE.reading(review.projectName)
+                    : "Reading the project’s setup…"}
                 </p>
+              ) : review.notRead === true ? (
+                <p>Nothing was approved. Try again to see what it holds.</p>
+              ) : review.ofDawg === true ? (
+                <p>{dawgFolderText(review.projectName, approval?.items ?? [], waiting)}</p>
               ) : waiting && approval?.items.every(isSandboxHost) === true ? (
                 <p>
                   The project’s settings let sandboxed commands reach these hosts, so dawg keeps
@@ -181,6 +217,7 @@ export function TrustDialog({ review, homeDir, onApprove, onDismiss }: TrustDial
                   item={item}
                   homeDir={homeDir}
                   fresh={isNew(item)}
+                  dawgFolder={review.ofDawg === true ? review.projectName : null}
                 />
               ))}
             </ul>

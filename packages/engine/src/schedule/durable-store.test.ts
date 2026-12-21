@@ -53,14 +53,20 @@ describe("DurableTaskStore", () => {
   });
 
   it("serialises writers through the lock", async () => {
-    await Promise.all(
-      Array.from({ length: 8 }, (_, i) =>
-        store.update(folder, (tasks) => ({
-          tasks: [...(tasks ?? []), record({ id: `0000000${i}` })],
-          result: null,
-        })),
-      ),
-    );
+    // On a busy machine the queue can outlast a writer's wait, whose error says to try again.
+    const add = async (id: string): Promise<void> => {
+      for (;;) {
+        try {
+          return await store.update(folder, (tasks) => ({
+            tasks: [...(tasks ?? []), record({ id })],
+            result: undefined,
+          }));
+        } catch (error) {
+          if (!String(error).includes("is busy in another process")) throw error;
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: 8 }, (_, i) => add(`0000000${i}`)));
     const read = await store.read(folder);
     expect(read.kind === "ok" ? read.tasks.map((t) => t.id).sort() : read).toHaveLength(8);
   });

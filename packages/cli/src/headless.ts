@@ -32,7 +32,7 @@ import {
 import { openSession, RunError, runErrorFrom } from "./session.ts";
 import { type Running, start } from "./start.ts";
 import { type Denial, type ResultLineInput, resultLine, subtypeFor } from "./stream-result.ts";
-import { approveProjectCode, hookLine, skippedLine } from "./trust.ts";
+import { approveProjectCode, dawgOf, hookLine, skippedLine } from "./trust.ts";
 
 type TurnFinished = EventPayload<"turn.finished">;
 
@@ -155,8 +155,9 @@ export async function runHeadless(options: CliOptions, io: Io): Promise<number> 
       await approveProjectCode(client, cwd, log);
     }
     const snapshot = await openSession(client, options, cwd, log, io.cwd);
+    const dawg = dawgOf(running.engine, snapshot.session.id);
     if (options.approveProjectCode && options.resume !== null) {
-      await approveProjectCode(client, snapshot.session.projectDir, log);
+      await approveProjectCode(client, snapshot.session.projectDir, log, dawg);
     }
     let sessionId = snapshot.session.id;
     if (snapshot.session.agent != null) verbose(`Running as the ${snapshot.session.agent} agent.`);
@@ -266,7 +267,7 @@ export async function runHeadless(options: CliOptions, io: Io): Promise<number> 
           verbose(hookLine(event.payload));
           break;
         case "hook.skipped":
-          log(skippedLine(event.payload, true));
+          log(skippedLine(event.payload, true, dawg));
           break;
       }
     };

@@ -23,9 +23,11 @@ import {
   runnableAgentHooks,
   toolGrants,
 } from "@dawg/compat";
-import type { CompatSource, SubagentDefinition } from "@dawg/protocol";
+import { type CompatSource, DAWG_FOLDER_CODE, type SubagentDefinition } from "@dawg/protocol";
+import { neverRunsForADawg } from "../dawgs/folder-code.ts";
 import { agentMemoryDirectory } from "../memory/index.ts";
 import type { CodeTrust } from "../trust/index.ts";
+import { ownServerNever } from "./mcp.ts";
 import { BUILT_IN_AGENTS, FORK_TYPE } from "./registry.ts";
 
 export interface ProjectSubagentsInput {
@@ -37,6 +39,8 @@ export interface ProjectSubagentsInput {
   trust: CodeTrust;
   /** Round 5: the agents of the plugins that are on (../plugins). */
   plugins?: readonly AgentDefinition[];
+  /** Phase 6, milestone 20: "Rex’s folder", where the listing is for a dawg's chat. */
+  dawgFolder?: string;
 }
 
 export interface ProjectSubagents {
@@ -67,8 +71,21 @@ function shown(file: string, homeDir: string): string {
   return file;
 }
 
-/** What waits for the project's code to be approved, in words. */
-function pendingPower(def: AgentDefinition): { what: string; plural: boolean } {
+/**
+ * Phase 6, milestone 20: what of an agent file never works in a dawg's chat, approved or not: MCP
+ * servers of its own, and from the dawg's folder the hooks that act outside its sandbox.
+ */
+function neverForADawg(def: AgentDefinition): string[] {
+  return [
+    ...inlineMcpServers(def).map(({ name }) => ownServerNever(name)),
+    ...def.hooks
+      .filter(neverRunsForADawg)
+      .map((hook) => DAWG_FOLDER_CODE.neverItsHook(hookItemName(hook))),
+  ];
+}
+
+/** What waits for the project's code to be approved, in words; "" for nothing. */
+function pendingPower(def: AgentDefinition, ofDawg: boolean): { what: string; plural: boolean } {
   const parts: { text: string; plural: boolean }[] = [];
   // From the person's home only the servers wait: that file's grants and mode are theirs.
   if (isProjectAgentCode(def)) {
@@ -83,7 +100,7 @@ function pendingPower(def: AgentDefinition): { what: string; plural: boolean } {
       parts.push({ text: `its ${def.permissionMode} mode`, plural: false });
     }
   }
-  const servers = inlineMcpServers(def).map((s) => s.name);
+  const servers = ofDawg ? [] : inlineMcpServers(def).map((s) => s.name);
   if (servers.length > 0) {
     parts.push({
       text: `its MCP server${servers.length === 1 ? "" : "s"} ${servers.join(", ")}`,
@@ -91,10 +108,11 @@ function pendingPower(def: AgentDefinition): { what: string; plural: boolean } {
     });
   }
   // Added (round 4): its hooks, from a project's file or Claude Code's in the home folder.
-  if (agentHooksNeedConsent(def)) {
+  const hooks = ofDawg ? def.hooks.filter((hook) => !neverRunsForADawg(hook)) : def.hooks;
+  if (agentHooksNeedConsent(def) && hooks.length > 0) {
     parts.push({
-      text: def.hooks.length === 1 ? "its hook" : "its hooks",
-      plural: def.hooks.length > 1,
+      text: hooks.length === 1 ? "its hook" : "its hooks",
+      plural: hooks.length > 1,
     });
   }
   // Added (round 5, review): its initialPrompt, a first turn nobody typed.
@@ -135,7 +153,15 @@ function fromFile(
   input: ProjectSubagentsInput,
   approved: boolean,
 ): SubagentDefinition {
-  const notes = [...def.notes];
+  const ofDawg = input.dawgFolder !== undefined;
+  const never = ofDawg ? neverForADawg(def) : [];
+  const { what, plural } = pendingPower(def, ofDawg);
+  // The reader's own sentences about project code: what is said here takes their place.
+  const others = (note: string) =>
+    !note.startsWith("Project code:") &&
+    !note.startsWith("Its MCP server") &&
+    !note.startsWith("Its hooks run only");
+  const notes = never.length > 0 ? def.notes.filter(others) : [...def.notes];
   let status: SubagentDefinition["status"];
   let overriddenBy: string | null = null;
   if (def.status === "invalid") status = "invalid";
@@ -145,24 +171,23 @@ function fromFile(
   } else if (def.shadowedBy !== null) {
     status = "overridden";
     overriddenBy = def.shadowedBy;
-  } else if (needsConsent(def) && !approved) {
+  } else if (needsConsent(def) && !approved && what !== "") {
     status = "needs-approval";
-    // The reader's own sentence about project code says the same at more length.
-    const kept = notes.filter(
-      (note) =>
-        !note.startsWith("Project code:") &&
-        !note.startsWith("Its MCP server") &&
-        !note.startsWith("Its hooks run only"),
-    );
-    const { what, plural } = pendingPower(def);
+    const kept = notes.filter(others);
     notes.length = 0;
     notes.push(
       def.source.scope === "user"
         ? `It loads, but ${what} ${plural ? "wait" : "waits"} for your approval: Claude Code's agent files in your home folder run code dawg did not write.`
-        : `It loads, but ${what} ${plural ? "wait" : "waits"} for you to approve the project's code.`,
+        : input.dawgFolder !== undefined
+          ? `It loads, but ${what} ${plural ? "wait" : "waits"} for you to approve the code in ${input.dawgFolder}.`
+          : `It loads, but ${what} ${plural ? "wait" : "waits"} for you to approve the project's code.`,
+      ...never,
       ...kept,
     );
-  } else status = def.status === "partly-supported" ? "partly-supported" : "loaded";
+  } else {
+    notes.unshift(...never);
+    status = def.status === "partly-supported" || never.length > 0 ? "partly-supported" : "loaded";
+  }
   const memoryDirectory =
     def.memory === null || (def.memory !== "user" && input.projectDir === null)
       ? null
@@ -196,7 +221,7 @@ function fromFile(
     notes,
     hooks: hooksOf(def),
     consent:
-      def.status === "invalid" || !needsConsent(def)
+      def.status === "invalid" || !needsConsent(def) || what === ""
         ? "not-needed"
         : approved
           ? "approved"

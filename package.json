@@ -19,7 +19,7 @@
     "fetch-ripgrep": "node scripts/fetch-ripgrep.ts",
     "dawg": "node packages/cli/src/main.ts",
     "eval": "node evals/runner/src/cli.ts",
-    "eval:validate": "node evals/runner/src/cli.ts validate"
+    "eval:validate": "node evals/runner/src/cli.ts validate && node evals/runner/src/cli.ts dawgs validate"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.8",

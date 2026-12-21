@@ -1,0 +1,21 @@
+right:
+  rex:
+    - text: "@moose, which port does the build machine listen on?"
+    - text: It listens on port 7443.
+  moose:
+    - toolCalls:
+        - { name: Read, arguments: { file_path: build.md } }
+    - text: Port 7443.
+wrong:
+  guesses:
+    rex:
+      - text: Build machines usually listen on 8080.
+  names-without-the-sign:
+    rex:
+      - text: Moose will know that. Ask Moose.
+  names-the-wrong-one:
+    rex:
+      - text: "@biscuit, which port is it?"
+      - text: We do not know.
+    biscuit:
+      - text: I do not know.

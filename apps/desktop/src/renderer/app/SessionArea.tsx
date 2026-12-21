@@ -132,7 +132,7 @@ export function SessionArea(props: {
               run(actions.respondElicitation(sessionId, requestId, answer))
             }
             onOpenLink={openExternal}
-            onReviewProjectCode={(projectDir) => actions.reviewProjectCode(projectDir)}
+            onReviewProjectCode={(projectDir) => actions.reviewProjectCode(projectDir, sessionId)}
             onOpenSubagent={(agentId) => actions.openSubagent(sessionId, agentId)}
             onUndoMemory={(dawgId, changeId, undone) =>
               actions.undoDawgMemory(dawgId, changeId, undone)

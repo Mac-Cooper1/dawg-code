@@ -3,10 +3,20 @@
  * (Phase 4 spec, "Compatibility report"). The report comes through the protocol's
  * `project.inspect`, as the app gets it, so it carries the engine's consent for the code the
  * setup supplies. No model is needed.
+ *
+ * Phase 6, milestone 20: for a dawg's own folder the report names it ("Rex’s folder"), and says what
+ * of it a dawg never uses, in the words the app and `dawg dawgs chat` have.
  */
 import { stat } from "node:fs/promises";
 import path from "node:path";
-import type { CompatItem, CompatReport } from "@dawg/protocol";
+import {
+  type CompatItem,
+  type CompatReport,
+  DAWG_FOLDER_CODE,
+  dawgFolderNotes,
+  type FolderDawg,
+  inDawgFolder,
+} from "@dawg/protocol";
 import type { CliOptions } from "./args.ts";
 import { buildEngine, connectInProcess, resolvePaths } from "./engine.ts";
 import { EXIT } from "./exit-codes.ts";
@@ -71,11 +81,17 @@ export function shortenHome(target: string, homeDir: string): string {
 
 /** The report as text, in the spec's sections. */
 export function renderCompatReport(report: CompatReport, homeDir: string): string {
+  const dawg = report.dawg ?? null;
+  const folder = dawg === null ? null : DAWG_FOLDER_CODE.folder(dawg.name);
+  /** What lies in the dawg's folder, and not the person's own files. */
+  const inFolder = (item: CompatItem) => folder !== null && inDawgFolder(item.source);
   const lines: string[] = [];
   lines.push(
-    report.projectDir === null
-      ? "Claude Code setup in your home folder"
-      : `Claude Code setup for ${shortenHome(report.projectDir, homeDir)} and your home folder`,
+    folder !== null
+      ? `What is set up in ${folder} (${shortenHome(report.projectDir ?? "", homeDir)}), and in your home folder`
+      : report.projectDir === null
+        ? "Claude Code setup in your home folder"
+        : `Claude Code setup for ${shortenHome(report.projectDir, homeDir)} and your home folder`,
   );
   // Code waiting for consent counts under Needs approval even when its own status says more
   // (an MCP server, which does not run yet, is also Not supported).
@@ -97,18 +113,19 @@ export function renderCompatReport(report: CompatReport, homeDir: string): strin
     for (const item of items) {
       const origin = item.source.origin === "claude" ? "Claude Code" : "dawg";
       lines.push(
-        `  ${KIND_LABEL[item.kind].padEnd(width)}  ${item.name}  (${SCOPE_LABEL[item.source.scope]}, ${origin})`,
+        `  ${KIND_LABEL[item.kind].padEnd(width)}  ${item.name}  (${inFolder(item) ? folder : SCOPE_LABEL[item.source.scope]}, ${origin})`,
       );
       const indent = " ".repeat(width + 4);
       lines.push(`${indent}${shortenHome(item.source.path, homeDir)}`);
-      for (const note of item.notes) lines.push(`${indent}- ${note}`);
-      // Round 6: a language server's state (the engine's lsp/).
-      if (item.languageServer !== undefined) {
+      const notes = folder !== null && inFolder(item) ? dawgFolderNotes(folder, item) : item.notes;
+      for (const note of notes) lines.push(`${indent}- ${note}`);
+      // Round 6: a language server's state (the engine's lsp/). A dawg has none.
+      if (item.languageServer !== undefined && folder === null) {
         lines.push(`${indent}- ${LANGUAGE_SERVER_STATE[item.languageServer.state]}`);
       }
     }
   }
-  lines.push("", approvalLine(report));
+  lines.push("", approvalLine(report, dawg));
   return `${lines.join("\n")}\n`;
 }
 
@@ -116,14 +133,16 @@ function itemKey(item: CompatItem): string {
   return `${item.kind}\u0000${item.name}\u0000${item.source.path}`;
 }
 
-function approvalLine(report: CompatReport): string {
+function approvalLine(report: CompatReport, dawg: FolderDawg | null): string {
   const approval = report.approval;
   if (approval === null) return "Nothing in this setup runs code that needs your consent.";
   const count = approval.items.length;
   const what = `${count} ${count === 1 ? "definition" : "definitions"} of code from this setup`;
-  return approval.approved
-    ? `You approved the ${what}.`
-    : `${what[0]?.toUpperCase()}${what.slice(1)} ${count === 1 ? "waits" : "wait"} for your consent before ${count === 1 ? "it runs" : "they run"}. Review ${count === 1 ? "it" : "them"} in the app, in Settings → Project setup.`;
+  if (approval.approved) return `You approved the ${what}.`;
+  if (dawg !== null) {
+    return `${what[0]?.toUpperCase()}${what.slice(1)} ${count === 1 ? "waits" : "wait"} for your consent. ${DAWG_FOLDER_CODE.where(dawg.name, dawg.handle)}`;
+  }
+  return `${what[0]?.toUpperCase()}${what.slice(1)} ${count === 1 ? "waits" : "wait"} for your consent before ${count === 1 ? "it runs" : "they run"}. Review ${count === 1 ? "it" : "them"} in the app, in Settings → Project setup.`;
 }
 
 export async function runCompat(options: CliOptions, io: Io): Promise<number> {

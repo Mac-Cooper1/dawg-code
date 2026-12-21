@@ -67,7 +67,7 @@ function setup(theme: ResolvedTheme, options: Options = {}) {
   return { on, user: userEvent.setup() };
 }
 
-const NOTIFY = "Notify me when a session needs me or finishes";
+const NOTIFY = "Notify me when a session or a dawg needs me or finishes";
 const BADGE = "Show a count on the Dock icon";
 
 describe.each(THEMES)("GeneralPage (%s)", (theme) => {
@@ -77,11 +77,11 @@ describe.each(THEMES)("GeneralPage (%s)", (theme) => {
     const notify = screen.getByRole("switch", { name: NOTIFY });
     expect(notify).toBeChecked();
     expect(notify).toHaveAccessibleDescription(
-      "Only while dawg is in the background. Click one to open its session.",
+      "Only while dawg-code is in the background. Click one to open its session or dawg.",
     );
     const badge = screen.getByRole("switch", { name: BADGE });
     expect(badge).not.toBeChecked();
-    expect(badge).toHaveAccessibleDescription("How many sessions are waiting on you.");
+    expect(badge).toHaveAccessibleDescription("How many sessions and dawgs are waiting on you.");
   });
 
   it("turns notifications and the badge off and on, by click, by its text and by keyboard", async () => {

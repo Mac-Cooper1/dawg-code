@@ -3,7 +3,7 @@ import { existsSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { ADAPTER_IDS, createAdapter } from "./adapters/index.ts";
+import { ADAPTER_IDS, type AgentAdapter, createAdapter } from "./adapters/index.ts";
 import { runAutoModeSet } from "./auto-mode/run.ts";
 import {
   compareAutoModeResults,
@@ -12,11 +12,14 @@ import {
   saveAutoModeResult,
 } from "./auto-mode/score.ts";
 import { loadAutoModeSet } from "./auto-mode/set.ts";
+import { dawgsAdapter } from "./dawgs/adapter.ts";
+import { emptyFixture, loadDawgTasks } from "./dawgs/set.ts";
+import { sandboxRuns, validateDawgTasks } from "./dawgs/validate.ts";
 import { defaultProxyCommand, parseProxyCommand } from "./proxy.ts";
 import { renderReport } from "./report.ts";
 import { type ResultRow, readResultFiles } from "./results.ts";
 import { runSuite } from "./run.ts";
-import { loadTasks } from "./task.ts";
+import { type LoadedTasks, loadTasks } from "./task.ts";
 import { validateTasks } from "./validate.ts";
 
 /** evals/runner/src/cli.ts (or dist/cli.js) → repo root. */
@@ -32,6 +35,9 @@ Usage:
   node evals/runner/src/cli.ts auto-mode run [--model <name>] [--endpoint <url>] [options]
   node evals/runner/src/cli.ts auto-mode validate
   node evals/runner/src/cli.ts auto-mode compare <before.json> <after.json>
+  node evals/runner/src/cli.ts dawgs run [--model <name>] [--endpoint <url>] [options]
+  node evals/runner/src/cli.ts dawgs validate [--tasks a,b]
+  node evals/runner/src/cli.ts dawgs list
 
 run options:
   --agent <id>             ${ADAPTER_IDS.join(" | ")}
@@ -56,6 +62,12 @@ auto-mode options (auto mode's classifier over the labelled set in evals/auto-mo
   --check-timeout <s>      one check's time limit in seconds (default: dawg's own, 30)
   --set-dir <dir>          default: evals/auto-mode/set
   results go to <results-dir>/auto-mode/<date>-<model>.json
+
+dawgs options (how well a model does what Dawgs promises; on a Mac, where the sandbox runs):
+  --model, --endpoint, --endpoint-key-env, --tasks, --trials, --concurrency, --keep, --label,
+  --timeout-scale, --proxy-cmd                                       as for run
+  --tasks-dir <dir>        default: evals/dawgs/tasks
+  validate runs every task against the scripted mock model, with right and with wrong answers
 
 common options:
   --tasks-dir <dir>        default: evals/tasks
@@ -151,10 +163,24 @@ async function cmdRun(v: Record<string, string | boolean | undefined>): Promise<
   const tasksDir = resolve(
     (v["tasks-dir"] as string | undefined) ?? join(REPO_ROOT, "evals", "tasks"),
   );
+  const loaded = loadTasks(tasksDir, list(v.tasks as string | undefined));
+  return await runTasks(v, { adapter, tasksDir, ...loaded, label, timeoutScale });
+}
+
+/** Runs loaded tasks with an adapter: the endpoint, the proxy, the rows and what is printed. */
+async function runTasks(
+  v: Record<string, string | boolean | undefined>,
+  input: LoadedTasks & {
+    adapter: AgentAdapter;
+    tasksDir: string;
+    label: string | undefined;
+    timeoutScale: number | undefined;
+  },
+): Promise<number> {
+  const { adapter, tasks, errors, tasksDir, label, timeoutScale } = input;
   const resultsDir = resolve(
     (v["results-dir"] as string | undefined) ?? join(REPO_ROOT, "evals", "results"),
   );
-  const { tasks, errors } = loadTasks(tasksDir, list(v.tasks as string | undefined));
   for (const e of errors) console.error(`invalid task: ${e.message}`);
   if (tasks.length === 0) {
     console.error(`no runnable tasks in ${tasksDir}`);
@@ -368,6 +394,62 @@ async function cmdAutoMode(
   }
 }
 
+/** Phase 6, milestone 20: the evals for dawgs (./dawgs/set.ts). */
+async function cmdDawgs(
+  rest: string[],
+  v: Record<string, string | boolean | undefined>,
+): Promise<number> {
+  const tasksDir = resolve(
+    (v["tasks-dir"] as string | undefined) ?? join(REPO_ROOT, "evals", "dawgs", "tasks"),
+  );
+  const fixture = emptyFixture();
+  try {
+    const loaded = loadDawgTasks(tasksDir, fixture.dir, list(v.tasks as string | undefined));
+    switch (rest[0]) {
+      case "list":
+        for (const t of loaded.tasks) {
+          console.log(`${t.id}  ${t.title}  (trials ${t.trials}, ${t.timeoutSeconds}s)`);
+        }
+        for (const e of loaded.errors) console.log(`INVALID  ${e.message}`);
+        return loaded.errors.length > 0 ? 1 : 0;
+      case "run":
+      case "validate":
+        break;
+      default:
+        throw new UsageError(`dawgs needs run, validate or list (got ${rest[0] ?? "nothing"})`);
+    }
+    if (!sandboxRuns()) {
+      console.error("Not run: macOS's sandbox does not run here, and a dawg works only in it.");
+      // The tasks themselves were still read: a broken one fails anywhere.
+      for (const e of loaded.errors) console.error(`invalid task: ${e.message}`);
+      return rest[0] === "validate" && loaded.errors.length === 0 ? 0 : 1;
+    }
+    if (rest[0] === "run") {
+      loadDotEnv();
+      return await runTasks(v, {
+        adapter: dawgsAdapter(),
+        tasksDir,
+        ...loaded,
+        label: v.label as string | undefined,
+        timeoutScale: positiveNumber("timeout-scale", v["timeout-scale"] as string | undefined),
+      });
+    }
+    for (const e of loaded.errors) console.log(`INVALID   ${e.message}`);
+    const ac = new AbortController();
+    process.on("SIGINT", () => ac.abort());
+    const { surprises, artifactsRoot } = await validateDawgTasks({
+      tasks: loaded.tasks,
+      repoRoot: REPO_ROOT,
+      signal: ac.signal,
+      log: (line) => console.log(line),
+    });
+    if (artifactsRoot !== null) console.log(`artefacts kept in ${artifactsRoot}`);
+    return surprises.length + loaded.errors.length > 0 || loaded.tasks.length === 0 ? 1 : 0;
+  } finally {
+    fixture.remove();
+  }
+}
+
 function cmdList(v: Record<string, string | boolean | undefined>): number {
   const tasksDir = resolve(
     (v["tasks-dir"] as string | undefined) ?? join(REPO_ROOT, "evals", "tasks"),
@@ -409,6 +491,8 @@ export async function main(argv: string[]): Promise<number> {
         return cmdList(values);
       case "auto-mode":
         return await cmdAutoMode(rest, values);
+      case "dawgs":
+        return await cmdDawgs(rest, values);
       default:
         throw new UsageError(`unknown command "${cmd}"`);
     }

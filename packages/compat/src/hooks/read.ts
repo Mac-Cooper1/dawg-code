@@ -124,6 +124,12 @@ export interface LoadHooksOptions {
    * files. Their consent is the plugin's, settled before they are passed in.
    */
   plugins?: readonly HookFile[];
+  /**
+   * Added (Phase 6, milestone 20): the folder is a dawg's, whose settings it can write: they say
+   * nothing about the person's hooks. `disableAllHooks` there turns off the folder's own and no
+   * others, and cannot undo the person's; the lists for HTTP hooks come from the person's files.
+   */
+  ofDawg?: boolean;
 }
 
 /** Handler keys the hooks reference documents, by handler type ("*" for every type). */
@@ -510,12 +516,18 @@ export function hookSources(options: LoadHooksOptions): CompatSource[] {
 export async function loadHooks(options: LoadHooksOptions): Promise<LoadedHooks> {
   const files = await Promise.all(hookSources(options).map((source) => readHookFile(source)));
   files.push(...(options.plugins ?? []));
-  const setting = files.find((file) => file.disableAllHooks !== null);
+  const persons = (file: HookFile) =>
+    file.source.scope === "user" || file.source.plugin !== undefined;
+  const deciding = options.ofDawg === true ? files.filter(persons) : files;
+  const setting = deciding.find((file) => file.disableAllHooks !== null);
+  const ownOff =
+    options.ofDawg === true &&
+    files.find((file) => !persons(file) && file.disableAllHooks !== null)?.disableAllHooks === true;
   return {
     files,
-    hooks: files.flatMap((file) => file.hooks),
+    hooks: files.flatMap((file) => (ownOff && !persons(file) ? [] : file.hooks)),
     disabledBy: setting?.disableAllHooks === true ? setting.source.path : null,
-    http: httpPolicy(files),
+    http: httpPolicy(deciding),
     problems: files.flatMap((file) => file.problems),
   };
 }

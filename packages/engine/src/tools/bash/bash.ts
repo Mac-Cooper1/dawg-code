@@ -27,6 +27,7 @@ import {
   type ToolProbeContext,
 } from "../../contracts/tools.ts";
 import { readInside } from "../../sandbox/inside.ts";
+import { removeFolder } from "../../sandbox/remove-folder.ts";
 import type { WrappedCommand } from "../../sandbox/runtime.ts";
 import {
   confinedSandbox,
@@ -490,8 +491,31 @@ async function runInForeground(
     };
   } finally {
     wrapped?.release();
-    await rm(scratch, { recursive: true, force: true });
+    await tidyScratch(scratch, inside !== null);
   }
+}
+
+/** How long a command's result waits for its scratch folder to go. */
+const TIDY_MS = 5_000;
+
+/**
+ * The scratch folder goes with its command. A sandboxed one may write in it, and so may what it left
+ * running: it is removed as ../../sandbox/remove-folder.ts says, and whatever cannot be removed goes
+ * with the sandbox's temp folder it is in. It never costs the command its result.
+ */
+async function tidyScratch(scratch: string, sandboxed: boolean): Promise<void> {
+  if (!sandboxed) {
+    await rm(scratch, { recursive: true, force: true }).catch(() => {});
+    return;
+  }
+  let timer: NodeJS.Timeout | undefined;
+  await Promise.race([
+    removeFolder(path.dirname(scratch), path.basename(scratch)),
+    new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, TIDY_MS);
+    }),
+  ]);
+  clearTimeout(timer);
 }
 
 /** Why a sandboxed command could not start, for the model. */

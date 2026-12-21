@@ -1,5 +1,5 @@
 import type { CompatItem } from "@dawg/protocol";
-import { act, screen, within } from "@testing-library/react";
+import { act, cleanup, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { createTestStore, HOME, renderWithStore } from "../app/testing.tsx";
@@ -49,6 +49,86 @@ function setup(theme: "dark" | "light", trustReview: TrustReview | null) {
   renderWithStore(<TrustDialogContainer />, { theme, store: test.store });
   return test;
 }
+
+describe.each(THEMES)("TrustDialog for a dawg's own folder (%s)", (theme) => {
+  const home = `${HOME}/.dawg/dawgs/d-rex00000/home`;
+  const inHome = (item: CompatItem): CompatItem => ({
+    ...item,
+    source: { ...item.source, path: `${home}/.claude/settings.json` },
+  });
+  const ofRex = (items: CompatItem[] | null, approved = false): TrustReview =>
+    review({
+      projectDir: home,
+      projectName: "Rex’s folder",
+      ofDawg: true,
+      approval: items === null ? null : { hash: "sha256:9f2c", approved, items },
+    });
+
+  it("names the dawg, and says that the code runs in its sandbox", () => {
+    setup(theme, ofRex([inHome(HOOK)]));
+    const dialog = screen.getByRole("dialog", { name: "Approve the hooks in Rex’s folder?" });
+    expect(dialog).toHaveTextContent(
+      "The hooks in Rex’s folder run in the same sandbox as its commands. dawg-code keeps them off until you approve them.",
+    );
+    // Not a project, nor the person's own permissions, as for a project's hooks.
+    expect(dialog).toHaveTextContent("Runs a command from the files in Rex’s folder.");
+    expect(dialog).toHaveTextContent("Claude Code’s file, in Rex’s folder");
+    expect(dialog).not.toHaveTextContent(/your permissions|project/i);
+  });
+
+  it("says what a dawg never uses from its folder, whatever is approved", () => {
+    setup(theme, ofRex([inHome(HOOK), inHome(SERVER)]));
+    const dialog = screen.getByRole("dialog");
+    expect(dialog).toHaveTextContent("The hooks in Rex’s folder run in");
+    const row = (name: RegExp) => within(dialog).getByText(name).closest("li") as HTMLElement;
+    const never = "A dawg never uses this from its own folder, so approving it changes nothing.";
+    expect(row(/^github$/)).toHaveTextContent(never);
+    expect(row(/^github$/)).not.toHaveTextContent("Starts npx");
+    expect(row(/^PreToolUse/)).not.toHaveTextContent(never);
+    cleanup();
+    setup(theme, ofRex([inHome(SERVER)]));
+    expect(screen.getByRole("dialog")).toHaveTextContent("Nothing listed here runs for a dawg.");
+  });
+
+  it("says which are the person's own, and marks a hook that never runs", () => {
+    const post = { ...HOOK, name: "Stop: https://example.com/hook", neverForDawg: true as const };
+    setup(theme, ofRex([inHome(HOOK), inHome(post), USER_HOOK]));
+    const dialog = screen.getByRole("dialog");
+    expect(dialog).toHaveTextContent("The hooks in Rex’s folder run in the same sandbox");
+    expect(dialog).toHaveTextContent("Some of these are from your own files in your home folder.");
+    const row = (name: RegExp) => within(dialog).getByText(name).closest("li") as HTMLElement;
+    expect(row(/^Stop: https/)).toHaveTextContent("A dawg never uses this from its own folder");
+    cleanup();
+    setup(theme, ofRex([inHome(post)]));
+    expect(screen.getByRole("dialog")).toHaveTextContent("Nothing listed here runs for a dawg.");
+  });
+
+  it("is the dawg's from the start, and says nothing of what it could not read", () => {
+    setup(theme, { ...ofRex(null), phase: "loading" });
+    expect(screen.getByRole("dialog", { name: "Checking Rex’s folder" })).toHaveTextContent(
+      "Reading what is set up in Rex’s folder…",
+    );
+    cleanup();
+    const message = "Could not read what is set up in Rex’s folder: it timed out.";
+    setup(theme, { ...ofRex(null), notRead: true, message });
+    const dialog = screen.getByRole("dialog", { name: "Nothing to review yet" });
+    expect(dialog).toHaveTextContent(message);
+    expect(dialog).toHaveTextContent("Nothing was approved.");
+    expect(dialog).not.toHaveTextContent(/project|needs your consent|needs approval/i);
+  });
+
+  it("says so when all of it may run, and when there is none", () => {
+    setup(theme, ofRex([inHome(HOOK)], true));
+    expect(screen.getByRole("dialog")).toHaveTextContent(
+      "These hooks may run. dawg-code asks again if any of them changes.",
+    );
+    cleanup();
+    setup(theme, ofRex(null));
+    expect(screen.getByRole("dialog")).toHaveTextContent(
+      "Nothing in Rex’s folder needs your consent.",
+    );
+  });
+});
 
 describe.each(THEMES)("TrustDialog (%s)", (theme) => {
   it("shows nothing without a review", () => {

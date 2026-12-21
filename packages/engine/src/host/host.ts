@@ -30,6 +30,7 @@ import { type CommandRegistry, createCommandRegistry } from "../commands/index.t
 import { parseSlashCommand } from "../commands/registry.ts";
 import type { EndpointDescription } from "../commands/types.ts";
 import { assertInChat, chatCommands } from "../dawgs/chat-commands.ts";
+import { asInADawgsFolder, dawgWhoseHomeIs } from "../dawgs/folder-code.ts";
 import type { GroupChat } from "../dawgs/group-chat.ts";
 import { groupHandlers } from "../dawgs/group-host.ts";
 import { dawgHandlers, RosterChannel } from "../dawgs/host-handlers.ts";
@@ -698,7 +699,19 @@ export function createEngineHost(
         lsp === null || dir === null
           ? approved
           : withLanguageServers(approved, lsp.states(dir), lsp.notUsed(dir));
-      return { ...report, items: shown, approval };
+      // Phase 6, milestone 20: whose folder it is, when it is a dawg's own (../dawgs/folder-code.ts).
+      const dawg =
+        dir === null
+          ? null
+          : await dawgWhoseHomeIs(engine.dawgs.store, engine.storeRoot, dir).catch(() => null);
+      if (dir === null || dawg === null) return { ...report, items: shown, approval };
+      const asHere = await asInADawgsFolder(dir, homeDir);
+      return {
+        ...report,
+        items: asHere(shown),
+        approval: approval === null ? null : { ...approval, items: asHere(approval.items) },
+        dawg,
+      };
     },
 
     "project.trust": async (params) => {

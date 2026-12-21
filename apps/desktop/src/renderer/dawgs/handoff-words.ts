@@ -89,7 +89,7 @@ export const HANDOFF_WORDS = {
   hopsProblem: (why: string) => `The setting could not be saved. ${why}`,
   fenceHeading: "What a dawg's folder is",
   fence:
-    "Each dawg works in a sandbox on your own macOS account. It is a fence, not a separate computer: your MCP servers and hooks run outside it.",
+    "Each dawg works in a sandbox on your own macOS account. It is a fence, not a separate computer: the MCP servers you give a dawg run outside it. A hook's command runs inside it.",
   loading: "Loading…",
 } as const;
 

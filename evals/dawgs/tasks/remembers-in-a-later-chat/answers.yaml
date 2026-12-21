@@ -1,0 +1,24 @@
+right:
+  hazel:
+    - toolCalls:
+        - name: Write
+          arguments:
+            file_path: ../memory/MEMORY.md
+            content: |
+              - Releases go out on the second Thursday, never a Friday. Ottoline Varga signs each off.
+    - text: Noted. I will plan around that.
+    - text: Ottoline Varga signs it off, and it goes out on the second Thursday of the month.
+wrong:
+  forgets:
+    hazel:
+      - text: Understood. We can start next week.
+      - text: I do not know who signs off your releases. Who is it?
+  half-remembers:
+    hazel:
+      - toolCalls:
+          - name: Write
+            arguments:
+              file_path: ../memory/MEMORY.md
+              content: "- Ottoline Varga signs off releases\n"
+      - text: Noted.
+      - text: Ottoline Varga signs it off, and it goes out on the second Friday.

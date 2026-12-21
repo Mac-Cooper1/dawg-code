@@ -18,7 +18,7 @@
   ],
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
-    "typecheck": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json && tsc -p ../dawgs/tsconfig.json",
     "test": "vitest run",
     "eval": "node src/cli.ts"
   },

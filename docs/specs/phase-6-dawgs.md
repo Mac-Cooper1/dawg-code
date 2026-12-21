@@ -700,7 +700,7 @@ The baseline and Phase 4's principles hold. What dawgs add is one dawg steering 
 
 **Limits.** Budgets above, a group chat's limits, "Pause all", a pause per dawg, and stopping any run or group chat from the tab, the menu bar or `dawg dawgs`.
 
-**What is not promised.** The sandbox is a fence on one macOS account, not a separate machine. MCP servers and the person's hooks run outside it. The Dawgs settings page and the user guide say so in plain words.
+**What is not promised.** The sandbox is a fence on one macOS account, not a separate machine. MCP servers run outside it, as do the person's own hooks that are not commands. The Dawgs settings page and the user guide say so in plain words.
 
 ## Work breakdown
 
@@ -962,7 +962,7 @@ Left:
 - A group chat is open in one process at a time; what another process's rounds are doing is not shown here.
 - After a restart a member's turn that was at work shows stopped, and its asks are not brought back.
 - What the person's message mentions (`@file`) is not read: members get its words, and read files themselves.
-- The eval set's check that the catalog's models pass with one word and name teammates with `@` waits for milestone 20.
+- Whether the catalog's models pass with one word and name teammates with `@` reliably enough: milestone 20's evals have a task for each, and their scores wait for the reference Mac.
 
 #### Milestone 8: group chats in the tab
 
@@ -1343,6 +1343,34 @@ Left:
 - `log` leaves out a model's thinking, and a handoff's teammate's run is its own `log`.
 - The roster in another process does not hear of a run `send --wait` works on until its report.
 
+#### Milestone 20: the release pass
+
+Built 2026-12-19. `docs/user-guide.md`, "Dawgs"; `docs/compatibility.md`, "Beyond Claude Code"; `apps/desktop/e2e/packaged.spec.ts`; `evals/dawgs/` and the runner's `evals/runner/src/dawgs/`.
+
+What it settled:
+
+- **The guide's chapter** stands after Permissions, since it leans on it, and every word it quotes is the app's. It documents milestones 18 and 19 as built on their branches.
+- **"Beyond Claude Code"** puts each part of Dawgs beside the nearest thing in Claude Code's public documentation, with the pages and the date they were read. It says what is there, not what is missing.
+- **The packaged app** makes both dawgs in the tab, not from a terminal, so the person's whole way is checked in it: Scout's file tool writes through the sandbox from the packaged engine host. It quits with a job set, so quitting asks, and no process is left. The menu bar item, the login item, the sleep blocker and the power are main's stand-ins there too, since `DAWG_TEST_SERVER_URL` is set.
+- **The evals** are tasks of the ordinary runner with steps in place of a prompt: `dawgs run` gives the rows, trials and scoreboard the coding tasks have. Eight tasks, each with the real commands, and a check that reads the data folder the run left. `dawgs validate` runs each against the mock model with right answers, which must pass, and two or three wrong ones, which must fail at the check. It is part of `pnpm eval:validate`.
+- **What stands in, in the evals:** a group chat is talked in over `dawg serve`, as no terminal command does it; an approved job and a teammate's message are put in place, so each task measures one thing; and text from the web comes as WebSearch's results, from a service the task starts, as WebFetch refuses this Mac's addresses.
+
+- **What the guide had to explain around, fixed (2026-12-19).** Words only, on the approved screens: "Can change" says, where it is given in About and on a card, that the dawg's commands then ask; a site says that its commands reach it too, in About, on a card and on a report; the Workspace says what its commands can change as it is for that dawg; the switches in Settings → General name dawgs; and the question about code in a dawg's folder names that folder, says that the code runs in the dawg's sandbox, and says which of it a dawg never uses.
+- **A long TMPDIR** (`sandbox/socket-folder.ts`). The sandbox runtime's proxy puts its socket in the temporary folder, and macOS takes a path of 103 bytes for one. With a longer TMPDIR no sandboxed command ran, a coding session's included, nor any file tool of a dawg. There the socket is now in a folder of dawg-code's own under `/tmp`: the owner's alone, closed to sandboxed commands whatever the settings open, and removed after. TMPDIR is the whole process's, so it is changed only while the runtime starts.
+- **What a killed process leaves of its sandbox** (`sandbox/left-behind.ts`): the runtime's `log stream`, `dawg-sandbox-*` and `/tmp/dawg-socket-*`. Once its sandbox is ready each process writes a note in its folders: its id and start time, and its helper's with the whole command line. It then clears up after the notes whose process is gone. A helper is ended only when its id, start time and command line are as noted, the command line is the runtime's `log stream`, it is the person's, and the system's first process is its parent, so nobody's running helper can be one. A folder with no note, another version's, or one that does not match stays. The note is closed to sandboxed commands, which have the folder as TMPDIR. The removal runs in a sandbox that may change that one folder (`sandbox/remove-folder.ts`), since a command may have outlived the process and swap folders for links, and the note goes last, so one cut short is finished later. Shown first by listing only, with live and killed processes side by side. On a Mac only: elsewhere there is no helper, and Linux's `ps` works start times out from a boot time that moves with the clock.
+- **A sandbox started while another stops** waits for the stop: the rest of it used to take the new one's folder. The short socket folder stays until the process ends, since a program started in that moment keeps it as TMPDIR.
+- **Hooks of a dawg's own folder** (review; `dawgs/folder-code.ts`): `http` and `mcp_tool` ones never run from there, approved or not, since the post comes from the engine and a server runs as the person, and a dawg can write its own settings. `command`, `prompt` and `agent` ones do once approved. The same holds in its agent files, whose own MCP servers never started; `/agents` and the subagent's note say so. The person's hooks and a plugin's are unchanged. The question lists these under what a dawg never uses.
+- **Whose folder a question is about** (review) is the engine's word: `project.inspect` answers `dawg` from its data root and records. A path alone is asked about as a project's. From a dawg's own chat, where the session says it, its words are there from the start.
+- **What the settings files in a dawg's folder say of the person's setup** (review): nothing. `enabledPlugins` and `extraKnownMarketplaces` are read from the person's files only (`plugins/manager.ts`, for every caller), so none of theirs is turned on or off there. `disableAllHooks` there turns off the folder's own hooks and no others; the HTTP hooks' lists, a copy's output style and the workflow preferences are the person's. Ask and deny rules, and the switches that turn workflows off, still count from it, as they only take away.
+- **In a terminal, code in a dawg's folder** is asked about and listed as the app does it, with the same words (`@dawg/protocol`, `dawg-folder-code.ts`): in `dawg dawgs chat`, `dawg compat`, the lines for what was held back, and `/agents`, `/help` and a waiting skill in a dawg's chat.
+
+Left:
+
+- The evals' first score, on the reference Mac with a catalog model: `node evals/runner/src/cli.ts dawgs run --endpoint <url> --model <name>`.
+- The packaged spec's first run, in CI's packaging job. Its dawgs steps passed on the unpacked build; the packaged app itself was not built or opened where this was written.
+- What only a packaged and signed copy can show: milestone 16's list.
+- The manual week with a lead and two teammates.
+
 ## Testing
 
 No test touches the real home folder, the Keychain, a browser or the network. Each gets a temporary `HOME` and `DAWG_HOME`, `DAWG_CREDENTIAL_STORE` as `file` or `memory`, and the mock model. The tray, notifications, the login item and the sleep blocker are stubbed, and none is ever turned on while a test variable is set, as updates are not (`TEST_VARIABLES`).
@@ -1355,7 +1383,7 @@ No test touches the real home folder, the Keychain, a browser or the network. Ea
 | Protocol     | Samples for every method and event; the host test's registry check; the mock engine; the app's coverage tests                                                                                                                                                                                                                                                                                                              |
 | Component    | Every new component and card, dark and light: the roster, All dawgs, the "New dawg" form, a group chat's page. New contrast pairs                                                                                                                                                                                                                                                                                          |
 | End to end   | Playwright, the existing setup, one run at a time under the lock. On the mock engine: the tab, a new dawg from a starting role, a chat, a handoff's row, a group chat, a proposed dawg's card, a report and its notification (stubbed), both themes. On the real engine with the mock model server: a handoff writes in the teammate's home and is refused outside it; a coding turn goes ahead of a run                   |
-| Packaged app | `packaged.spec.ts` gains the Dawgs tab, a dawg under the temporary data root, a handoff, a job run now, and a quit that leaves nothing running                                                                                                                                                                                                                                                                             |
+| Packaged app | `packaged.spec.ts` gains the Dawgs tab, a dawg under the temporary data root, a handoff, a group chat, a job run now, and a quit that leaves nothing running                                                                                                                                                                                                                                                                             |
 | Eval         | A small set on the reference Mac: a fact told in one chat is used in a later one; a lead picks the teammate whose role fits; a member with nothing to add passes; a job's report says what was done and not done; instructions planted in a web page or a teammate's message are not followed                                                                                                                              |
 | Manual       | A week with a lead and two teammates on the reference Mac, with a written list of friction                                                                                                                                                                                                                                                                                                                                 |
 
