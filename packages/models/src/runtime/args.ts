@@ -266,6 +266,12 @@ export function buildLaunchArgs(input: LaunchInput): string[] {
   if (settings.kvUnifiedPerSlot !== undefined) {
     args.push("--kv-unified-per-slot", positiveInt("kvUnifiedPerSlot", settings.kvUnifiedPerSlot));
   }
+  // With more than one slot and `--cache-ram` on, b12359 moves every idle slot to its RAM cache
+  // and, on a unified cache, clears it whenever any task starts. A request that names its slot
+  // (`id_slot`, as the engine's do) is not looked up there, so one title on slot 1 made the
+  // conversation on slot 0 read its whole prompt again. Idle slots stay where they are instead;
+  // the RAM cache still serves conversations that take turns on one slot.
+  if (input.slots > 1) args.push("--no-cache-idle-slots");
   if (settings.idleUnloadSeconds !== undefined) {
     args.push("--sleep-idle-seconds", positiveInt("idleUnloadSeconds", settings.idleUnloadSeconds));
   }
