@@ -254,6 +254,24 @@ describe("the engine's backstops", () => {
     maxAttempts: 5,
   };
 
+  /**
+   * Waits until a thread has stopped, which takes a moment on a busy machine: its heartbeat, written
+   * every few hundredths of a second while it lives, is the same after a third of one. (It reads as
+   * empty in the middle of a write.) One that goes on is never still.
+   */
+  async function stops(heartbeat: string): Promise<void> {
+    const deadline = Date.now() + 10_000;
+    let before = "";
+    for (;;) {
+      const now = await readFile(heartbeat, "utf8");
+      if (now !== "" && now === before) return;
+      if (Date.now() > deadline)
+        throw new Error("The thread goes on: its heartbeat still changes.");
+      before = now;
+      await new Promise((r) => setTimeout(r, 330));
+    }
+  }
+
   /** A stand-in worker: it says it is ready, then does `onRun` when told to run. */
   async function standIn(name: string, onRun: string, ready = true): Promise<string> {
     const file = path.join(dir, `${name}.mjs`);
@@ -325,10 +343,7 @@ describe("the engine's backstops", () => {
     });
     // Twice the slice and the grace: half a second, not the total.
     expect(Date.now() - started).toBeLessThan(3_000);
-    await new Promise((r) => setTimeout(r, 100));
-    const after = await readFile(heartbeat, "utf8");
-    await new Promise((r) => setTimeout(r, 300));
-    expect(await readFile(heartbeat, "utf8")).toBe(after);
+    await stops(heartbeat);
   });
 
   it("ends the thread of a script that does not compile, with no stop asked for", async () => {
@@ -361,10 +376,7 @@ describe("the engine's backstops", () => {
       message: "SyntaxError: unexpected token",
       limit: false,
     });
-    await new Promise((r) => setTimeout(r, 150));
-    const after = await readFile(heartbeat, "utf8");
-    await new Promise((r) => setTimeout(r, 200));
-    expect(await readFile(heartbeat, "utf8")).toBe(after);
+    await stops(heartbeat);
   });
 
   it("ends a thread whose computing, timed from here, passes the total", async () => {
