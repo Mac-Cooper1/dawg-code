@@ -148,6 +148,11 @@ export interface MergeRequestDeps {
    * its project path is `origin`'s. For an http(s) `origin` the host must be the same.
    */
   originSsh?: boolean;
+  /**
+   * Added (Phase 6, milestone 18): the merge request's number in `repo`, named to glab, which then
+   * asks the folder nothing (./named.ts). `repo` must be on its real host.
+   */
+  number?: number;
   /** Added (round 9): the trigger job route each host answers (./gitlab-pipeline.ts). */
   routes?: Map<string, string>;
   signal?: AbortSignal;
@@ -173,7 +178,12 @@ export function hostnameArg(host: string): string | null {
 
 export async function lookUpMergeRequest(deps: MergeRequestDeps): Promise<MergeRequestAnswer> {
   const options = glabOptions(deps);
-  const view = await deps.run(deps.glab, ["mr", "view", "--output", "json"], options);
+  const { number, repo } = deps;
+  const named =
+    number === undefined
+      ? []
+      : [String(number), `--repo=https://${repo.host}/${repo.owner}/${repo.name}`];
+  const view = await deps.run(deps.glab, ["mr", "view", ...named, "--output", "json"], options);
   if (view.exitCode !== 0) return classifyGlab(view, deps.repo.host);
   const parsed = parseMergeRequest(view.stdout);
   if (parsed === null) {
@@ -182,6 +192,10 @@ export async function lookUpMergeRequest(deps: MergeRequestDeps): Promise<MergeR
   // glab may choose another remote than `origin`: only `origin`'s project's answer counts.
   const page = parsed.pullRequest.url === "" ? null : new URL(parsed.pullRequest.url);
   if (page === null || !ofRepository(page, deps.repo, deps.originSsh === true)) {
+    return { kind: "other-project" };
+  }
+  // Milestone 18: a named one must be that project's, and that number.
+  if (number !== undefined && (parsed.pullRequest.number !== number || !ofProject(page, repo))) {
     return { kind: "other-project" };
   }
   const hostname = hostnameArg(page.host.toLowerCase());
@@ -252,7 +266,11 @@ export async function lookUpMergeRequest(deps: MergeRequestDeps): Promise<MergeR
  */
 export function ofRepository(page: URL, repo: Repository, ssh: boolean): boolean {
   if (page.hostname.toLowerCase() === repo.host.toLowerCase()) return true;
-  if (!ssh) return false;
+  return ssh && ofProject(page, repo);
+}
+
+/** Whether a page's project path is the repository's, nested groups included, without case. */
+function ofProject(page: URL, repo: Repository): boolean {
   let path: string;
   try {
     path = decodeURIComponent(page.pathname);

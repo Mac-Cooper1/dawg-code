@@ -1012,6 +1012,48 @@ Phase 6, milestone 15 (docs/specs/phase-6-dawgs.md, "Jobs"); the code is `../daw
 - **The roster** (`followJobs`) looks at each dawg's file with its other files: `dawg.jobsChanged`
   when its stamp changed, and `Dawg.nextJobAt`.
 
+## Triggers
+
+Phase 6, milestone 18 (docs/specs/phase-6-dawgs.md, "Triggers"); the code is `../dawgs/triggers.ts`
+(`engine.runner.triggers`) and the `trigger-*.ts` beside it. A trigger is a job that starts on an
+event; what is said under Jobs holds for it but for its schedule.
+
+- **Asked for** by the same `CronCreate` (`trigger-tool.ts`): `folder`, `command`, or `pull_request`
+  with `repository`. The card carries the event whole (`DawgJobAsk.trigger`), and that is what is
+  kept. `checkJobAnswer` refuses a yes there is no room for (`DAWG_TRIGGER_LIMITS`), the card staying.
+- **Kept** in the `triggers` list of `<id>/jobs.json` (`../schedule/durable-trigger.ts`), under the
+  same lock, checked strictly: the event, the prompt, the mode, `seen` (how a pull request's checks
+  stood) and `pending` (what happened and started no run yet).
+- **Watched** by the looks of the one host's runner (`triggers.tick()`, after `jobs.tick()`); a runner
+  that is not the host, or no longer is, calls `triggers.rest()`. One that is on has a `FolderWatch`, a `CommandWatch` or a `ChecksWatch`; each gathers what
+  happens, bounded, and says when it has settled. Paused (itself, its dawg, all), or when what it needs
+  is gone, its watch is closed.
+- **`TriggerPlace`** is what a dawg may watch and run with no session of it open: its `Confinement`,
+  its settings as a session reads them, a `SessionSandbox` from the two, and the permission engine's
+  judgement of a Monitor call. It is made again every 5 seconds, and when the record changes.
+- **Fired** under the file's lock: the run is left first (`triggerRunId`, from how often it fired),
+  with cause `trigger`, `run.job` and `happened`, then claimed. Nothing is left while a run of it waits
+  or works.
+- **What the file does not take** (a full disk, its lock held) is kept in memory (`#owed`) and tried
+  again a minute later; a pull request's checks count as seen only once the file has them. Every write
+  that adds to `pending` first claims a run left without its claim, so the claim drops only what that
+  run was told of.
+- **What a watch command leaves running** is found by its sandbox, not by its parents
+  (`../sandbox/marks.ts`), by the mark each start has, written down in `dawgs/watching.json` while
+  anything of it may run (`trigger-running.ts`). No command starts while it is not certain that
+  nothing is left, at a launch too. `TriggersOptions.search` stands in for the search in tests. A
+  real one stops nothing outside the test's folder (`DAWG_TEST_STOP_WITHIN`, set by the harness): a
+  test or a probe that does not use the harness sets it itself.
+- **Its run** is told `TRIGGERS.fromEvent`, then gets one message: what happened (`happenedText`, in a
+  monitor's fence) as an attached part, then the prompt.
+- **Its own changes:** `triggers.follow` gets every run of a dawg's opened here (the runner's, a
+  handoff's), and a run in another process (a terminal's `send --wait`) is told by who holds the
+  dawg's inbox. While one works, and 3 seconds after, a folder the dawg may write tells nothing, and
+  is then walked afresh.
+- **With no engine** (`../dawgs/desk.ts`) a trigger is listed, paused, resumed, run now and deleted as
+  here, by the one path both use (`../dawgs/every-job.ts`). Whoever hosts reads the file each second.
+- **Stopped** first when the engine closes: `close()` waits for every command to end.
+
 ## Not here
 
 Slash commands (`session.command`) and their registry; filing worktree sessions under a separate

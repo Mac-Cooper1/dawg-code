@@ -260,8 +260,9 @@ for (const theme of ["dark", "light"] as const) {
       await pressQuit();
       await expect(question()).toBeVisible();
       await expect(question()).toContainText(
-        // Rex's two that are not paused, and Moose's: its first, and the two just made.
-        "Rex is working on a run. If you quit, it stops where it is, and no job or waiting message runs until you open dawg-code again: five jobs are set, for Rex and Moose, and ",
+        // Rex's two that are not paused, Biscuit's three, which start on an event, and Moose's: its
+        // first, and the two just made.
+        "Rex is working on a run. If you quit, it stops where it is, and no job or waiting message runs until you open dawg-code again: eight jobs are set, for Rex, Biscuit and Moose, and ",
       );
       await shot("quit", theme);
       await question().getByRole("button", { name: "Cancel" }).click();

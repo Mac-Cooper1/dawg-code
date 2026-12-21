@@ -37,12 +37,64 @@ export function getMonitorHub(state: SessionStateBag): MonitorHub {
   return state.get(MONITOR_HUB_KEY, () => new MonitorHub());
 }
 
+/**
+ * Cuts a command's output into lines as it arrives, each bounded: shared with a dawg's watch command
+ * (Phase 6, milestone 18, ../../dawgs/trigger-command.ts), so both give the same lines.
+ */
+export class LineCutter {
+  #partial = "";
+  readonly #onLine: (line: string) => void;
+
+  constructor(onLine: (line: string) => void) {
+    this.#onLine = onLine;
+  }
+
+  /** Output the command printed (escape sequences already removed). True when it ended a line. */
+  push(text: string): boolean {
+    let rest = this.#partial + text;
+    let added = false;
+    for (;;) {
+      const nl = rest.indexOf("\n");
+      if (nl < 0) break;
+      this.#onLine(cutLine(rest.slice(0, nl)));
+      added = true;
+      rest = rest.slice(nl + 1);
+    }
+    if (rest.length > MAX_PARTIAL_CHARS) {
+      this.#onLine(cutLine(rest));
+      added = true;
+      rest = "";
+    }
+    this.#partial = rest;
+    return added;
+  }
+
+  /** The command ended: what it printed after its last line break is a line too. */
+  end(): void {
+    if (this.#partial === "") return;
+    const last = this.#partial;
+    this.#partial = "";
+    this.#onLine(cutLine(last));
+  }
+}
+
+function cutLine(raw: string): string {
+  let line = raw.endsWith("\r") ? raw.slice(0, -1) : raw;
+  // Bare carriage returns redraw a line in a terminal; only the last drawing counts.
+  const cr = line.lastIndexOf("\r");
+  if (cr >= 0) line = line.slice(cr + 1);
+  if (line.length > MAX_LINE_CHARS) {
+    line = `${line.slice(0, MAX_LINE_CHARS)} [... ${(line.length - MAX_LINE_CHARS).toLocaleString("en-US")} more characters]`;
+  }
+  return line;
+}
+
 interface MonitorState {
   taskId: string;
   description: string;
   outputPath: string;
   deadlineAt: number;
-  partial: string;
+  cutter: LineCutter;
   head: string[];
   tail: string[];
   /** Lines between head and tail that were left out of the waiting delivery. */
@@ -78,15 +130,16 @@ export class MonitorHub {
     outputPath: string;
     deadlineAt: number;
   }): void {
-    this.#monitors.set(input.taskId, {
+    const monitor: MonitorState = {
       ...input,
-      partial: "",
+      cutter: new LineCutter((line) => this.#line(monitor, line)),
       head: [],
       tail: [],
       skipped: 0,
       ended: null,
       lastWake: 0,
-    });
+    };
+    this.#monitors.set(input.taskId, monitor);
   }
 
   /** Whether any monitor is followed (running, or ended with something left to say). */
@@ -114,32 +167,10 @@ export class MonitorHub {
   push(taskId: string, text: string): void {
     const m = this.#monitors.get(taskId);
     if (m === undefined || m.ended !== null) return;
-    let rest = m.partial + text;
-    let added = false;
-    for (;;) {
-      const nl = rest.indexOf("\n");
-      if (nl < 0) break;
-      this.#line(m, rest.slice(0, nl));
-      added = true;
-      rest = rest.slice(nl + 1);
-    }
-    if (rest.length > MAX_PARTIAL_CHARS) {
-      this.#line(m, rest);
-      added = true;
-      rest = "";
-    }
-    m.partial = rest;
-    if (added) this.#notify();
+    if (m.cutter.push(text)) this.#notify();
   }
 
-  #line(m: MonitorState, raw: string): void {
-    let line = raw.endsWith("\r") ? raw.slice(0, -1) : raw;
-    // Bare carriage returns redraw a line in a terminal; only the last drawing counts.
-    const cr = line.lastIndexOf("\r");
-    if (cr >= 0) line = line.slice(cr + 1);
-    if (line.length > MAX_LINE_CHARS) {
-      line = `${line.slice(0, MAX_LINE_CHARS)} [... ${(line.length - MAX_LINE_CHARS).toLocaleString("en-US")} more characters]`;
-    }
+  #line(m: MonitorState, line: string): void {
     if (m.head.length < HEAD_LINES && m.tail.length === 0 && m.skipped === 0) {
       m.head.push(line);
       return;
@@ -162,10 +193,7 @@ export class MonitorHub {
       this.#monitors.delete(taskId);
       return;
     }
-    if (m.partial !== "") {
-      this.#line(m, m.partial);
-      m.partial = "";
-    }
+    m.cutter.end();
     m.ended = why;
     this.#notify();
   }

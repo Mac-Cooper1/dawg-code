@@ -31,6 +31,7 @@ import {
   DAWG_ID_PATTERN,
   DAWG_RUN_ID_PATTERN,
   DAWG_RUN_LIMITS,
+  DAWG_TRIGGER_LIMITS,
   type DawgRun,
   type DawgRunInfo,
   DawgRunSchema,
@@ -38,6 +39,7 @@ import {
   PermissionModeSchema,
 } from "@dawg/protocol";
 import { z } from "zod";
+import { type Happened, HappenedSchema } from "../schedule/durable-trigger.ts";
 import { SessionStoreError } from "../session/errors.ts";
 import { acquireLock, isHolderLive, type LockHandle, readLockFile } from "../session/lock.ts";
 import { CHAIN_ID_PATTERN } from "./chain-record.ts";
@@ -56,7 +58,11 @@ const VERSION = 1;
  */
 const HANDOFF_VERSION = 2;
 /** A message: its text at four bytes a character at most, escaped, and the rest. */
-const MAX_MESSAGE_BYTES = DAWG_RUN_LIMITS.messageCharacters * 12 + 16 * 1024;
+const MAX_MESSAGE_BYTES =
+  DAWG_RUN_LIMITS.messageCharacters * 12 +
+  // Milestone 18: what happened, beside a trigger's prompt.
+  DAWG_TRIGGER_LIMITS.lines * DAWG_TRIGGER_LIMITS.lineCharacters * 12 +
+  16 * 1024;
 const MAX_STARTED_BYTES = 16 * 1024;
 /** More files than the inbox ever holds are not all looked at. */
 const MAX_NAMES = DAWG_RUN_LIMITS.inboxMessages * 4;
@@ -121,6 +127,11 @@ const MessageSchema = z
      * is stricter. Absent for any other message.
      */
     mode: PermissionModeSchema.optional(),
+    /**
+     * Milestone 18: what started a trigger's run, as data beside its prompt; null when the person
+     * started it by hand and nothing happened. Absent for any other message.
+     */
+    happened: HappenedSchema.nullable().optional(),
   })
   // Milestone 14: a teammate's handoff carries its chain, at its own version, and nothing else
   // does. One without it is no message, and never runs: it would have no limits of a chain.
@@ -193,9 +204,15 @@ export class DawgInbox {
     run: DawgRun,
     /**
      * Milestone 14: a teammate's handoff that does not wait comes with its chain. Milestone 15: a
-     * job's run has its id chosen before it is left, and the job's mode.
+     * job's run has its id chosen before it is left, and the job's mode. Milestone 18: and a
+     * trigger's, what happened.
      */
-    options: { handoff?: InboxHandoff; id?: string; mode?: PermissionMode } = {},
+    options: {
+      handoff?: InboxHandoff;
+      id?: string;
+      mode?: PermissionMode;
+      happened?: Happened | null;
+    } = {},
   ): Promise<InboxMessage> {
     const { record } = await this.#store.get(dawgId);
     const text = message.trim();
@@ -218,6 +235,7 @@ export class DawgInbox {
       sentAt: this.#now(),
       ...(options.handoff === undefined ? {} : { handoff: HandoffSchema.parse(options.handoff) }),
       ...(options.mode === undefined ? {} : { mode: options.mode }),
+      ...(options.happened === undefined ? {} : { happened: options.happened }),
     };
     if (!MessageSchema.safeParse(left).success) {
       throw new DawgError("InvalidParams", RUNS.notAMessage);

@@ -42,6 +42,12 @@
   overflow-wrap: anywhere;
 }
 
+/* Milestone 18: what starts it, in full, over the prompt: a long command scrolls. */
+.event {
+  max-height: 180px;
+  border-bottom: 1px solid var(--line);
+}
+
 /* The job as it is now, when the dawg asks to change it. */
 .now {
   display: flex;

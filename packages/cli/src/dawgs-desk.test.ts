@@ -3,7 +3,7 @@
  * the real command, on a data root an engine filled: a run with a transcript, a message waiting, jobs
  * and a group chat where three dawgs spoke. What only reads leaves every byte as it was.
  */
-import { lstat, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { hostname } from "node:os";
 import path from "node:path";
 import { createEngine, DawgDesk, DESK, GROUPS_HELP, JOBS_HELP, RUNS_HELP } from "@dawg/engine";
@@ -114,6 +114,30 @@ beforeAll(async () => {
     cron: "0 9 * * 1",
     prompt: "Sum up the week.",
   });
+  // Milestone 18: Scout's start on an event, one of each kind.
+  await mkdir(path.join(h.home, "notes"), { recursive: true });
+  await engine.chats.grant(ids.scout, {
+    kind: "folder",
+    path: path.join(h.home, "notes"),
+    write: false,
+  });
+  const notes = await realpath(path.join(h.home, "notes"));
+  for (const [name, event] of [
+    ["New notes", { kind: "folder", own: false, path: notes }],
+    ["Builds", { kind: "command", command: `tail -F build.log |\n  grep FAIL` }],
+    [
+      "Checks",
+      { kind: "pull-request", host: "github.com", owner: "me", name: "tally", number: 12 },
+    ],
+  ] as const) {
+    const { recurring: _always, ...made } = job;
+    await engine.runner.triggers.make(ids.scout, {
+      ...made,
+      name,
+      event,
+      prompt: `Say what is new.\n${NASTY}`,
+    });
+  }
   for (const [handle, said] of [
     ["rex", "I lead. @scout, look at the tests."],
     ["scout", `The tests pass. ${NASTY}`],
@@ -322,6 +346,106 @@ describe("jobs", () => {
     for (const argv of [["jobs"], ["jobs", "rex", "edit", "x"], ["jobs", "rex", "pause"]]) {
       expect((await dawgs(...argv)).code).toBe(EXIT.usage);
     }
+  });
+
+  it("that start on an event say what, whole, and who watches (milestone 18)", async () => {
+    const list = await good("jobs", "scout");
+    // The app's words for what starts each.
+    expect(list).toMatch(
+      /^[0-9a-f]{8} {2}New notes, when something changes in ~\/notes, default mode$/m,
+    );
+    expect(list).toMatch(
+      /^[0-9a-f]{8} {2}Builds, when a line comes from a command, default mode$/m,
+    );
+    expect(list).toMatch(
+      /^[0-9a-f]{8} {2}Checks, when the checks change on me\/tally #12, default mode$/m,
+    );
+    expect(list).toContain(`    The folder it watches: ${await realpath(`${h.home}/notes`)}\n`);
+    // Every line of a command, under its own line: none passes for another job's.
+    expect(list).toContain(
+      "    The command it keeps running:\n      tail -F build.log |\n        grep FAIL\n",
+    );
+    expect(list).toContain(
+      "    The pull request it looks at: github.com/me/tally, pull request 12\n",
+    );
+    expect(list).toContain("    It is watched while dawg-code is open, even with no window.\n");
+    expect(list).toContain("    Has not started by itself yet\n");
+    expect(list).not.toContain("next at");
+
+    const { jobs } = await json<{ jobs: DawgJob[] }>("jobs", "scout");
+    expect(jobs.map(({ schedule, cron, nextAt }) => [schedule, cron, nextAt])).toEqual([
+      ["when something changes in ~/notes", "", 0],
+      ["when a line comes from a command", "", 0],
+      ["when the checks change on me/tally #12", "", 0],
+    ]);
+    expect(jobs.map(({ trigger }) => trigger?.event.kind)).toEqual([
+      "folder",
+      "command",
+      "pull-request",
+    ]);
+    expect(jobs[1]?.trigger).toMatchObject({
+      event: { kind: "command", command: "tail -F build.log |\n  grep FAIL" },
+      watching: false,
+      why: "It is watched while dawg-code is open, even with no window.",
+      lastFiredAt: null,
+    });
+
+    // With somebody who does the dawgs' work, on battery, and with Scout paused.
+    const lock = path.join(h.dawgHome, "dawgs", "host.lock");
+    const since = new Date().toISOString();
+    const held = { pid: process.ppid, hostname: hostname(), since, token: "c".repeat(24) };
+    await writeFile(lock, JSON.stringify({ ...held, by: "app" }));
+    expect(await good("jobs", "scout")).toContain(
+      "It is watched by dawg-code, which runs the dawgs' work now.",
+    );
+    const app = path.join(h.dawgHome, "settings.json");
+    const kept = await readFile(app, "utf8");
+    await writeFile(app, "{}");
+    const onBattery = startInProcess(h, [], "", (io) =>
+      runDawgsJobs(["scout"], io, { onBattery: async () => true }),
+    );
+    expect(await onBattery.done).toBe(EXIT.ok);
+    expect(onBattery.stdout()).toContain("it is watched once the Mac is plugged in");
+    await writeFile(app, kept);
+    await rm(lock);
+    await desk.store.update(ids.scout, { paused: true });
+    expect(await good("jobs", "scout")).toContain("it is watched once you resume it");
+    await desk.store.update(ids.scout, { paused: false });
+  });
+
+  it("that start on an event are paused, resumed, run now and deleted as the others", async () => {
+    const jobs = async () => (await json<{ jobs: DawgJob[] }>("jobs", "scout")).jobs;
+    const waiting = () => desk.inbox.waiting(ids.scout);
+    const left = await good("jobs", "scout", "run", "builds");
+    expect(left).toContain("Left a run of Builds, as r-");
+    const [message] = await waiting();
+    // As the app leaves it: told that nothing happened this time.
+    expect(message).toMatchObject({
+      run: {
+        cause: "trigger",
+        job: { name: "Builds", schedule: "when a line comes from a command" },
+      },
+      happened: null,
+    });
+    const { run } = await json<{ run: DawgRunInfo }>("jobs", "scout", "run", "Builds");
+    expect(run.runId).toBe(message?.id);
+
+    expect(await good("jobs", "scout", "pause", "Builds")).toBe("Paused Builds.\n");
+    expect(await waiting()).toEqual([]);
+    expect((await jobs()).map(({ paused }) => paused)).toEqual([false, true, false]);
+    expect(await good("jobs", "scout")).toMatch(
+      /Builds, when a line comes from a command, paused, default mode$/m,
+    );
+    expect(await good("jobs", "scout", "resume", "Builds")).toBe(
+      "Resumed Builds. It is watched while dawg-code is open, even with no window.\n",
+    );
+    expect((await jobs())[1]?.paused).toBe(false);
+
+    expect((await dawgs("jobs", "scout", "rm", "Builds")).stderr).toContain("Add --yes");
+    expect(await good("jobs", "scout", "rm", "Builds", "-y")).toBe("Deleted Builds.\n");
+    expect((await jobs()).map(({ name }) => name)).toEqual(["New notes", "Checks"]);
+    // The jobs at a time are as they were.
+    expect(await listed()).toHaveLength(1);
   });
 
   it("say when a run could not be taken out, since another dawg-code is at work there", async () => {

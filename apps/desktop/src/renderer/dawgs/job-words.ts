@@ -12,9 +12,9 @@ export const JOB_WORDS = {
   jobs: "Jobs",
   heading: (name: string) => `${name}’s jobs`,
   lead: (name: string) =>
-    `Each one runs on its schedule while dawg-code is open, even with no window. To make one, ask ${name} in a chat: you approve each job, and see all it will do.`,
+    `Each one runs on its schedule, or when what it waits for happens, while dawg-code is open, even with no window. To make one, ask ${name} in a chat: you approve each job, and see all it will do.`,
   none: (name: string) =>
-    `No jobs yet. Ask ${name} in a chat for something it should do on a schedule.`,
+    `No jobs yet. Ask ${name} in a chat for something it should do on a schedule, or when something happens.`,
   reading: "Reading its jobs…",
   notRead: "Its jobs could not be read.",
   again: "Try again",
@@ -50,6 +50,27 @@ export const JOB_WORDS = {
   inMainChat: "in the main chat",
   inChat: (title: string) => `in the chat “${title}”`,
   inAChat: "in a chat",
+
+  // Milestone 18: one that starts on an event. ---------------------------------------------------
+  watching: "Watching",
+  watches: "Yes",
+  watchesNot: "Not now",
+  onlyAllResumed: "Once you resume all dawgs",
+  onlyResumed: (name: string) => `Once you resume ${name}`,
+  onlyPluggedIn: "Once the Mac is plugged in",
+  lastEvent: "Started by itself",
+  noEventYet: "Not yet",
+  /** A run of it waits at one of its dawg's limits, in the engine's words. */
+  held: (why: string) => `${why}. What happens meanwhile is gathered for the run after.`,
+  notSeenClosed: "What changes while dawg-code is closed is not seen.",
+  changeEvent: (name: string) => `To change what starts it, ask ${name} in a chat.`,
+  showCommand: "Show the whole command",
+  pullRequest: (number: number) => `Pull request ${number}`,
+  eventIs: {
+    folder: "The folder it watches",
+    command: "The command it keeps running",
+    "pull-request": "The pull request it looks at",
+  },
 
   // Changing the schedule. -----------------------------------------------------------------------
   every: "Every",
@@ -88,6 +109,8 @@ export const JOB_WORDS = {
   nameNote: "Notifications use this name, never the prompt.",
   schedule: (words: string) => `Schedule: ${words}`,
   prompt: "The prompt each run is given",
+  /** Milestone 18: what starts it, in words, where a schedule is. */
+  event: (words: string) => `It runs ${words}`,
   now: "Now",
   nowJob: (name: string, schedule: string) => `Now: ${name}, ${schedule}`,
   /** Review: the mode its runs work in, on the card; a change that makes it stricter says so. */
@@ -112,4 +135,7 @@ export const JOB_WORDS = {
   // Where a run came from. -----------------------------------------------------------------------
   fromJob: (job: string, schedule: string) => `From the job ${job}, ${schedule}`,
   jobFirst: "This is a job’s prompt, not typed in a chat",
+  /** Milestone 18: over what happened, before the prompt of a run it started. */
+  happened: "What happened",
+  happenedMore: (more: string) => `${more} more came before, not shown here`,
 } as const;

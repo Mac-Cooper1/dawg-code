@@ -71,6 +71,7 @@ import { DawgRole } from "./role.ts";
 import type { DawgRoster } from "./roster.ts";
 import { loadDawgSettings } from "./settings.ts";
 import { DawgError, type DawgStore } from "./store.ts";
+import type { DawgTriggers } from "./triggers.ts";
 import type { UnattendedRun } from "./unattended.ts";
 import { DawgWakes } from "./wakes.ts";
 import { CHAT, GROUPS, HANDOFFS, JOBS, NO_WAIT, RUNS } from "./words.ts";
@@ -115,6 +116,8 @@ export interface RunKeeper {
   meterTurn(dawgId: string, session: SessionRuntime, onLimit: () => void): Promise<TurnMeter>;
   /** Milestone 15: the dawgs' jobs, which a chat asks for. */
   readonly jobs?: DawgJobs;
+  /** Milestone 18: and those that start on an event. */
+  readonly triggers?: DawgTriggers;
   /** Milestone 16: dawg-code is on its way out, its model about to go: no chat is woken. */
   readonly leaving?: boolean;
   /** Milestone 16: "Pause on battery" holds back what would start by itself. */
@@ -627,10 +630,12 @@ export class DawgChats implements HandoffTeam {
         ...(input.run === undefined &&
         input.member === undefined &&
         input.unattended === undefined &&
-        this.#runner?.jobs !== undefined
+        this.#runner?.jobs !== undefined &&
+        this.#runner.triggers !== undefined
           ? {
               jobs: {
                 jobs: this.#runner.jobs,
+                triggers: this.#runner.triggers,
                 waiting: (dawgId: string, except: { sessionId: string; toolCallId: string }) =>
                   proposalsWaiting(this.#host.openSessions(), dawgId, except),
               },

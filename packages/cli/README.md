@@ -467,8 +467,8 @@ Milestone 19. Each reads and changes the files the app does, with no engine.
 | --- | --- |
 | `runs <handle>` | What the dawg did with nobody watching, newest first: each run's id, when, how it ended or where it is, and what started it |
 | `log <run>` | One run: its report first, then its transcript as text. Thinking is left out, and a tool's input or result beyond 2,000 characters is cut; `--json` has them whole (`transcript`: `kind`, `time`, `text`, `tool?`, `failed?`) |
-| `jobs <handle>` | Its jobs: id, name, schedule, next run, mode, what it does, its last run |
-| `jobs <handle> pause\|resume\|rm <id>` | Changes one, as the app's Jobs view does. Pausing or deleting takes a run of it out of the inbox before it starts. `rm` asks, or `--yes` |
+| `jobs <handle>` | Its jobs: id, name, schedule, next run, mode, what it does, its last run. One that starts on an event has that in place of its schedule, whole (the folder, every line of the command, or the pull request), who watches for it, and when it last started by itself. This command watches nothing, so in JSON `trigger.watching` is false and `trigger.why` says who does |
+| `jobs <handle> pause\|resume\|rm <id>` | Changes one, as the app's Jobs view does. Pausing or deleting takes a run of it out of the inbox before it starts, and stops the command it watches with, in dawg-code or `dawg dawgs host`, within about a second; resuming starts it there. `rm` asks, or `--yes` |
 | `jobs <handle> run <id>` | Leaves a run of it in the inbox now, as Run now does, and says when it starts |
 | `groups` | Every group chat: its id, name, members and state |
 | `groups show <group>` | Its members and limits, and everything said in it, each message under its member's name |
@@ -491,9 +491,10 @@ jobs file that cannot be read is 1, with why.
 
 `dawg dawgs host [model options]` runs the dawgs' work with nobody there from this terminal, for a
 Mac with no dawg-code open (Phase 6, milestone 16). It is the app's runner in this process: each
-message left in a dawg's inbox, and each job as it comes due, becomes a run, and a line is printed as
-each run starts and ends (the time, the dawg, what started it, a job by its name, how it ended),
-never what it was asked nor its report.
+message left in a dawg's inbox, and each job as it comes due or (milestone 18) its event happens,
+becomes a run, and a line is printed as each run starts and ends (the time, the dawg, what started
+it, a job by its name, how it ended), never what it was asked nor its report. It keeps the jobs'
+watch commands running meanwhile, and stops them with itself.
 
 Only one process runs this work: the one holding `$DAWG_HOME/dawgs/host.lock` (the process id, the
 Mac's name, when, and whether it is the app or a terminal). It refuses, with exit code 1 and a
@@ -533,6 +534,8 @@ answered not now. The app's card can change it.
 Milestone 15: so is a job a dawg asks for (`CronCreate` with `durable: true`): its name, its
 schedule in words and in cron, and its whole prompt. `y` makes it under the name shown; its name is
 changed in the app. Jobs are listed and managed in the app's Jobs view, or with `dawg dawgs jobs`.
+Milestone 18: one that starts on an event shows the event in place of the schedule: the folder, the
+whole command, or the repository and pull request, with what a yes to it means.
 
 A suggested dawg, a change to one, a job and a first handoff are answered only at a terminal
 (standard input is a TTY) or in the app. With piped or redirected input the chat shows the card, says

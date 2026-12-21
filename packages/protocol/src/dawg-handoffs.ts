@@ -68,7 +68,7 @@ export type DawgLabel = z.infer<typeof DawgLabelSchema>;
 /**
  * Why a run started. Every cause runs will have is named now, since one added later would break
  * older clients: a teammate's handoff, a job's schedule (milestone 15), a trigger (milestone 18),
- * or a message sent from elsewhere (milestone 12). `trigger` is not sent yet.
+ * or a message sent from elsewhere (milestone 12).
  */
 export const DawgRunCauseSchema = z.enum(["handoff", "job", "trigger", "send"]);
 export type DawgRunCause = z.infer<typeof DawgRunCauseSchema>;
@@ -88,7 +88,8 @@ export const DawgRunSchema = z.object({
   workflow: z.object({ sessionId: z.string().min(1) }).optional(),
   /**
    * Added (milestone 15, dawg-jobs.ts): for a job's run, the job: its id, its name as the person
-   * approved it, and its schedule in dawg-code's words. Absent for any other cause.
+   * approved it, and its schedule in dawg-code's words. Milestone 18: for a trigger's run, the
+   * trigger, with its event in words as its `schedule`. Absent for any other cause.
    */
   job: z
     .object({ id: z.string().regex(/^[0-9a-f]{8}$/), name: z.string(), schedule: z.string() })

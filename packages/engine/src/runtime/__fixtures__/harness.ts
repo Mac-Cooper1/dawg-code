@@ -3,13 +3,14 @@
  * home folder and a store root that are all removed by `close()`. Every event is checked against
  * the protocol schema and for `seq` continuity as it is emitted.
  */
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { type MockModel, type MockModelOptions, type Script, type ScriptReply, startMockModel } from "@dawg/mock-model";
 import { parseEvent } from "@dawg/protocol";
 import type { Message } from "../../contracts/index.ts";
 import { createModelClient } from "../../model/index.ts";
+import { STOP_WITHIN } from "../../sandbox/marks.ts";
 import { Engine } from "../engine.ts";
 import type { LoggedEvent } from "../event-log.ts";
 import { localDate } from "../known.ts";
@@ -59,6 +60,8 @@ export const BASE_TIME = new Date(2026, 10, 20, 9, 0, 0).getTime();
 
 export async function startHarness(options: HarnessOptions = {}): Promise<Harness> {
   const root = await mkdtemp(path.join(tmpdir(), "dawg-runtime-"));
+  // Phase 6, milestone 18: what a watch command may have left running is stopped only in here.
+  process.env[STOP_WITHIN] = await realpath(root);
   const project = path.join(root, "project");
   const home = path.join(root, "home");
   const storeRoot = path.join(root, "store");
