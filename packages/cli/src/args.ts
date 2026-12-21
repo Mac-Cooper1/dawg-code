@@ -605,5 +605,6 @@ Other:
   -v, --version                    The version
 
 Exit codes: 0 completed, 1 model or engine error, 2 bad usage, 3 turn limit reached,
+4 a dawg finished and needs you (dawg dawgs send --wait),
 129 terminal closed (SIGHUP), 130 interrupted (SIGINT), 143 terminated (SIGTERM).
 `;

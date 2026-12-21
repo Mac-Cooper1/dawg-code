@@ -6,8 +6,13 @@ export const EXIT = {
   error: 1,
   /** Bad usage: unknown flag, missing prompt, no model configured, a refused setting. */
   usage: 2,
-  /** The turn stopped at the `--max-turns` limit. */
+  /** The turn stopped at the `--max-turns` limit; or a dawg's run stopped at one of its limits. */
   turnLimit: 3,
+  /**
+   * Phase 6, milestone 19, `dawg dawgs send --wait` alone: the dawg finished, and something of it
+   * needs the person: an ask nobody answered, or code that waits for approval.
+   */
+  needsYou: 4,
   /** The terminal closed: SIGHUP (128 + 1). What dawg was running was closed first. */
   hangup: 129,
   /** Interrupted with SIGINT (128 + 2). */

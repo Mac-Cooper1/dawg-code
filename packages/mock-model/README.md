@@ -89,7 +89,7 @@ files.
 | `toolCalls`    | `[{ name, arguments?, id? }]`. `arguments` is an object (serialised), a string sent as is (so it can be invalid JSON), or an array of exact chunks. `id` defaults to `call_<request>_<n>`; `""` sends none |
 | `finishReason` | Default `tool_calls` when there are calls, else `stop`                                        |
 | `usage`        | `promptTokens`, `completionTokens`, `cachedTokens` overriding the estimates                   |
-| `pacing`       | `chunkSize` (16), `argumentChunkSize` (8), `delayMs`, `firstEventDelayMs`, `toolCallStyle`     |
+| `pacing`       | `chunkSize` (16), `argumentChunkSize` (8), `delayMs`, `firstEventDelayMs`, `toolCallStyle`; in the same process also `holdUntil`, a promise the first event waits for |
 | `wire`         | `bytesPerWrite` (split events and characters on the wire), `lineEnding` (`"lf"` or `"crlf"`), `comments` (a `: keep-alive` line before each event) |
 | `fault`        | See below                                                                                     |
 | `label`        | Name used in `assertDone` reports                                                             |
@@ -111,7 +111,7 @@ and the first argument piece), `"whole"` (each call complete in one delta), `"no
 | `invalid`           | HTTP 200 with something that is not a chat completion (`contentType`, `body`; an HTML page by default) |
 
 Builders: `text`, `reasoning`, `toolCall`, `toolCalls`, `malformedToolCall`, `empty`,
-`dropped`, `stalled`, `httpError`, `contextOverflow`, `nonStreaming`, `streamError`,
+`hold`, `dropped`, `stalled`, `httpError`, `contextOverflow`, `nonStreaming`, `streamError`,
 `invalidResponse`.
 
 ### Matching

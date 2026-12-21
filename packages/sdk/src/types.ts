@@ -4,7 +4,7 @@
  * apply to a local engine, so code written for it ports with few changes. What dawg adds is under
  * `Options.dawg` and in the `dawg_event` message; README.md lists the differences.
  */
-import type { SessionEvent as EngineEvent, PermissionMode } from "@dawg/protocol";
+import type { DawgState, SessionEvent as EngineEvent, PermissionMode } from "@dawg/protocol";
 import type { HookCallbackMatcher, HookEvent } from "./hook-types.ts";
 
 export type { EngineEvent, PermissionMode };
@@ -682,6 +682,13 @@ export type OnElicitation = (
 /** dawg's own options: where the model comes from, consent, and what else to see. */
 export interface DawgOptions {
   /**
+   * Phase 6, milestone 19: talk with this dawg, by its handle (`rex` or `@rex`): the query runs in a
+   * new chat of it, in the chat `resume` names, or with `continue` in its latest one. It is the dawg
+   * the person set up: its instructions, home, tools, grants, rules and mode hold, and nothing here
+   * widens or changes them. `listDawgs()` lists the handles.
+   */
+  handle?: string;
+  /**
    * An OpenAI-compatible root, such as `http://127.0.0.1:8080/v1`. Default `DAWG_ENDPOINT` from
    * `env`. Give this or `modelFile`.
    */
@@ -702,6 +709,24 @@ export interface DawgOptions {
   sandbox?: boolean;
   /** Also yield every engine event as a `dawg_event` message. */
   includeEvents?: boolean;
+}
+
+/** A dawg, as `listDawgs()` lists it. */
+export interface DawgInfo {
+  /** `d-` and 8 characters. It stays when the handle and the name change. */
+  id: string;
+  name: string;
+  /** How it is addressed, without the `@`: what `options.dawg.handle` takes. */
+  handle: string;
+  /** What it is for, in a few words, and what it does and when to ask it. */
+  role: string;
+  description: string;
+  /**
+   * What it is doing, as far as its files tell: `needs-you` (something of it waits on the person),
+   * `working` (a run of it, in another process), `paused`, `finished` or `failed` (a report waits to
+   * be read), else `resting`.
+   */
+  state: DawgState;
 }
 
 export interface Options {

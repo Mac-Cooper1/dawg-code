@@ -603,6 +603,12 @@ export const PlanResponseSchema = z.discriminatedUnion("decision", [
      * `modeBeforePlan`).
      */
     mode: PermissionModeSchema.optional(),
+    /**
+     * Added (Phase 6, milestone 19): in a chat with a dawg, a program's yes. It ends the plan in
+     * this session alone and names no mode: nothing is written in the dawg's record, and where the
+     * dawg's own mode is plan, the session is back in it at its next turn.
+     */
+    once: z.boolean().optional(),
   }),
   z.object({
     /** Keep planning. */

@@ -1,7 +1,8 @@
 /**
  * The runner (Phase 6, milestone 12; the spec's "Runs, jobs and reports"): the one place that
  * starts a dawg's runs with nobody there. One per engine; it works only once started (`start`),
- * which the app's engine host does, so a terminal's `dawg` never runs a dawg's inbox by itself.
+ * which the app's engine host does, so a terminal's `dawg` never runs a dawg's inbox by itself; but
+ * for the one message it was told to wait for, with no such host (`runOne`, milestone 19).
  *
  * - **What starts a run.** A message in a dawg's inbox (./inbox.ts), left by `dawg.send` in any
  *   process. The runner looks at the inboxes once a second while it works, and at once when a
@@ -74,16 +75,18 @@ import {
 } from "./budgets.ts";
 import { type ChainState, merged } from "./chain-record.ts";
 import type { DawgChats } from "./chats.ts";
-import { HOME_DIR } from "./folders.ts";
+import { HOME_DIR, RUNS_DIR } from "./folders.ts";
 import { hostProblem, writtenHost } from "./grants.ts";
 import {
   absorb,
   type CarriedChain,
   type Chain,
   carriedOf,
+  NO_WAIT_MS,
   plainWhy,
   type RunAccount,
   releaseRun,
+  waitedMinutes,
   waitLimit,
 } from "./handoffs.ts";
 import { DawgHostLock } from "./host-lock.ts";
@@ -102,6 +105,7 @@ import type { DawgRecord } from "./record.ts";
 import type { DawgRoster } from "./roster.ts";
 import { SETTINGS_FILE } from "./shared-settings.ts";
 import type { DawgStore } from "./store.ts";
+import { storedWait } from "./stored.ts";
 import { mayHandTo } from "./team.ts";
 import type { UnattendedRun } from "./unattended.ts";
 import { CHAT, HANDOFFS, HOSTING, JOBS, NO_WAIT, RUNS } from "./words.ts";
@@ -167,6 +171,15 @@ const WALK_FRESH_MS = 3 * 60_000;
 /** How a run ended, for its line in the activity. */
 type Ended = Pick<ActivityLine, "sessionId" | "startedAt" | "endedAt" | "report">;
 
+/**
+ * Milestone 19: how a message run by itself here (`runOne`) went: it ended, with its report; another
+ * process runs it, or ran it; or it did not start, and waits in the inbox, in words that say why.
+ */
+export type RanHere =
+  | { kind: "ended"; run: DawgRunInfo }
+  | { kind: "elsewhere" }
+  | { kind: "waits"; why: string };
+
 /** A dawg's inbox this runner holds, and the run it is at. */
 interface Held {
   dawgId: string;
@@ -188,6 +201,8 @@ interface Held {
   /** Second look: its home as measured when it was let start; null for one brought back. */
   measured: HomeMeasure | null;
   limit: DawgRunLimit | null;
+  /** Milestone 19: run in a terminal with nobody to ask: its asks are refused at once. */
+  nobody: boolean;
   /** Let go waiting, to be brought back by the next runner. */
   parked: boolean;
   /** Milestone 16 (second look): its turn has ended: nothing stops it any more. */
@@ -421,17 +436,27 @@ export class DawgRunner {
     const waiting = await this.#inbox.waiting(dawgId);
     const queued: DawgRunInfo[] = [];
     const working: DawgRunInfo[] = [];
+    // Milestone 19: the live process other than this one that is at work on this inbox.
+    const other =
+      held === undefined && waiting.length > 0 ? await this.#inbox.holder(dawgId) : null;
+    const folder = path.join(this.#host.store.folder(dawgId), RUNS_DIR);
     for (const message of waiting) {
       if (held?.message.id === message.id) continue;
       const started = await this.#inbox.started(dawgId, message.id);
       if (started === null) queued.push(queuedRun(dawgId, message));
       else {
-        // Another process at work on it, or one that stopped with it: its session says more.
+        // Another process at work on it, or one that stopped with it: its session says more. Second
+        // look: which of the two, by the lock it was started under. One that waits on the person
+        // while the other process has the inbox is said to: this one cannot carry it on yet.
+        const elsewhere = other !== null && started.by === other.token;
+        const waits =
+          other !== null && !elsewhere && (await storedWait(folder, started.sessionId)) !== null;
         working.push({
           ...queuedRun(dawgId, message),
           sessionId: started.sessionId,
-          status: "working",
+          status: waits ? "waiting" : "working",
           startedAt: started.startedAt,
+          ...(elsewhere ? { elsewhere } : {}),
         });
       }
     }
@@ -658,6 +683,64 @@ export class DawgRunner {
     };
   }
 
+  /**
+   * Milestone 19: runs one message of a dawg's inbox here, whether or not this runner has started,
+   * for a terminal that waits for its report with no dawg-code to run it (`dawg dawgs send --wait`).
+   * Nothing else in any inbox is looked at, and no job fires. The inbox's lock is its claim, as ever,
+   * so no other process runs it too. It starts under the same limits as any run. Nobody can answer
+   * what it asks, here or elsewhere, so each ask is refused at once and its report says which.
+   * `started` is called once the inbox is this process's and the message is being run. It takes no
+   * host lock (milestone 16): the run is the work of a person who waits for it, on battery too, and
+   * the app may open and host meanwhile.
+   */
+  async runOne(dawgId: string, runId: string, started: () => void = () => {}): Promise<RanHere> {
+    if (this.leaving || this.#held.has(dawgId)) return { kind: "elsewhere" };
+    // Review: no home is walked for an inbox another process is at work on.
+    if ((await this.#inbox.holder(dawgId)) !== null) return { kind: "elsewhere" };
+    const { record } = await this.#host.store.get(dawgId);
+    const { settings, problem } = await this.#host.store.settings();
+    if (problem !== null) return { kind: "waits", why: problem };
+    if (record.paused) return { kind: "waits", why: RUNS.isPaused(record.name) };
+    if (settings.pauseAll === true) return { kind: "waits", why: RUNS.allPaused };
+    const budgets = budgetsOf(record, settings, this.#host.askWaitMs);
+    const today = await this.#activity.since(dawgId, startOfDay(this.#host.now()));
+    const over = this.#refused(budgets, today);
+    if (over !== null) return { kind: "waits", why: RUNS.atDayLimit(over, budgets) };
+    const home = `${this.#host.store.folder(dawgId)}/${HOME_DIR}`;
+    const measured = await this.#measure(home, this.#homeWalk);
+    if (this.#full(measured, budgets)) {
+      const why = measured.complete
+        ? RUNS.noRoom(measured.bytes, budgets.homeBytes)
+        : RUNS.tooBig(this.#homeWalk.entries);
+      return { kind: "waits", why };
+    }
+    const hold = await this.#inbox.hold(dawgId);
+    if (hold === null) return { kind: "elsewhere" };
+    const message = (await this.#inbox.waiting(dawgId)).find(({ id }) => id === runId);
+    if (message === undefined || this.leaving || this.#held.has(dawgId)) {
+      await hold.release();
+      return { kind: "elsewhere" };
+    }
+    const running = this.#begin(dawgId, hold, message, measured, true);
+    const held = this.#held.get(dawgId);
+    started();
+    // "Pause all" stops it where it is, as a runner that has started does at each look.
+    const looking = setInterval(() => {
+      void this.#host.store.settings().then(
+        (now) => {
+          if (now.settings.pauseAll === true && held !== undefined) this.#stopForPauseAll(held);
+        },
+        () => {},
+      );
+    }, this.#lookMs);
+    await running.finally(() => clearInterval(looking));
+    const lines = await this.#activity.back(dawgId, { limit: DAWG_RUN_LIMITS.listed });
+    const line = lines.find((kept) => kept.runId === runId);
+    if (line !== undefined) return { kind: "ended", run: runOfLine(dawgId, line) };
+    // Paused while it was being let start: nothing ran, and its message waits.
+    return { kind: "waits", why: RUNS.didNotStart };
+  }
+
   /** A run's session held here, by its id: its asks are answered through it. */
   session(sessionId: string): SessionRuntime | undefined {
     for (const held of this.#held.values()) {
@@ -855,7 +938,7 @@ export class DawgRunner {
         await hold.release();
         continue;
       }
-      this.#begin(dawgId, hold, message, measured);
+      void this.#begin(dawgId, hold, message, measured);
     }
   }
 
@@ -996,7 +1079,8 @@ export class DawgRunner {
     hold: InboxHold,
     message: InboxMessage,
     measured: HomeMeasure | null,
-  ): void {
+    nobody = false,
+  ): Promise<void> {
     const held: Held = {
       dawgId,
       hold,
@@ -1008,6 +1092,7 @@ export class DawgRunner {
       paused: false,
       pausedAll: false,
       limit: null,
+      nobody,
       parked: false,
       over: false,
       live: null,
@@ -1028,6 +1113,7 @@ export class DawgRunner {
         await hold.release().catch(() => {});
         void this.look();
       });
+    return held.done;
   }
 
   // A run ------------------------------------------------------------------------------------------
@@ -1044,6 +1130,7 @@ export class DawgRunner {
     // Milestone 13: paused while it was being let start: nothing starts, and its message waits.
     if (started === null && held.paused) return;
     const budgets = budgetsOf(record, settings, this.#host.askWaitMs);
+    const askWaitMs = waitLimit(held.nobody ? NO_WAIT_MS : budgets.askWaitMs);
     const today = await this.#activity.since(dawgId, startOfDay(now()));
     const home = `${store.folder(dawgId)}/${HOME_DIR}`;
     // Measured as it was admitted (`#admitted`); none for one brought back.
@@ -1076,7 +1163,7 @@ export class DawgRunner {
       ...(message.mode === undefined ? {} : { mode: message.mode }),
       label: { id: record.id, name: record.name, handle: record.handle },
       asked: askedText(message.message),
-      waitMs: waitLimit(budgets.askWaitMs),
+      waitMs: askWaitMs,
       hops:
         handoff?.hops ??
         Math.min(
@@ -1173,6 +1260,13 @@ export class DawgRunner {
       held.parked = true;
       await session.close().catch(() => {});
       return;
+    } else {
+      // Milestone 19 (second look): carried on, so it is this process that is at it now. That only
+      // tells the others: the run goes on where it cannot be written.
+      const { workMs } = started;
+      await this.#inbox
+        .markStarted(dawgId, message.id, { sessionId: session.id, startedAt, workMs })
+        .catch(() => {});
     }
     const meter = new RunMeter(session, {
       now,
@@ -1248,11 +1342,7 @@ export class DawgRunner {
       return;
     }
     // Closed at once: nothing it scheduled or started in the background works on unmeasured.
-    const { lines: unanswered, offers } = unansweredIn(
-      session,
-      waitLimit(budgets.askWaitMs),
-      dawgId,
-    );
+    const { lines: unanswered, offers } = unansweredIn(session, askWaitMs, dawgId);
     // Review: project code its home defines that waited for approval, beside its hooks.
     for (const file of session.heldBack()) {
       if (held.notRun.length < DAWG_RUN_LIMITS.lines) held.notRun.push(RUNS.codeNotRun(file));
@@ -1608,7 +1698,7 @@ export class DawgRunner {
   }
 }
 
-function emptyReport(
+export function emptyReport(
   outcome: DawgRunOutcome,
   limit: DawgRunLimit | null,
   why: string | null,
@@ -1641,6 +1731,8 @@ function unansweredIn(
   const asked = new Map<string, { time: number; line: string; offer: Offered | null }>();
   const lines: string[] = [];
   const offers: DawgRunOffer[] = [];
+  // Milestone 19: with nobody to ask, it may be refused within the millisecond it was raised in.
+  const least = waitedMinutes(waitMs) === null ? 0 : waitMs * 0.95;
   let after = 0;
   for (;;) {
     const page = session.eventsAfter(after, 500);
@@ -1660,7 +1752,7 @@ function unansweredIn(
       } else if (event.event === "request.resolved" && payload.outcome === "cancelled") {
         const ask = asked.get(String(payload.requestId));
         // A little early is still its wait: timers are not exact to the millisecond.
-        if (ask !== undefined && payload.time - ask.time >= waitMs * 0.95) {
+        if (ask !== undefined && payload.time - ask.time >= least) {
           if (ask.offer !== null && lines.length < DAWG_RUN_LIMITS.lines) {
             offers.push({ line: lines.length, ...ask.offer });
           }

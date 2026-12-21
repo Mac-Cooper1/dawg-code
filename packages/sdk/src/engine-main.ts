@@ -186,6 +186,10 @@ function reportTools(engine: Engine): void {
   engine.createSession = async (...args) => report(await create(...args));
   engine.resumeSession = async (...args) => report(await resume(...args));
   engine.forkSession = async (...args) => report(await fork(...args));
+  // Phase 6, milestone 19: a chat opened for its dawg (`options.dawg.handle`).
+  const { chats } = engine;
+  const open = chats.open.bind(chats);
+  chats.open = async (...args) => report(await open(...args));
 }
 
 /** `forkSession`: the copy is made before the protocol starts, so it opens like any session. */

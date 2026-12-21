@@ -87,6 +87,14 @@ export function waitLimit(ms: number): number {
   return Number.isFinite(ms) ? Math.min(Math.max(1, Math.round(ms)), MAX_WAIT_MS) : HANDOFF_WAIT_MS;
 }
 
+/** Milestone 19: the wait of a run nobody can be asked in (./runner.ts, `runOne`): none. */
+export const NO_WAIT_MS = 0;
+
+/** A wait in minutes, as its refusal says it; null where nobody was there to wait for. */
+export function waitedMinutes(waitMs: number): number | null {
+  return waitMs <= waitLimit(NO_WAIT_MS) ? null : Math.round(waitMs / 60_000);
+}
+
 /** A handoff's id in its sender's session, beside the subagents' `agent-N`. */
 const HANDOFF_ID = /^handoff-(\d+)$/;
 
@@ -849,7 +857,7 @@ export class DawgHandoffs {
           if (late.signal.aborted && !ctx.signal.aborted) {
             // Milestone 12 (second look): a run nobody watches, paused meanwhile, does no more.
             host.session.stopIfPaused();
-            return HANDOFFS.cardUnanswered(teammate.name, Math.round(link.waitMs / 60_000));
+            return HANDOFFS.cardUnanswered(teammate.name, waitedMinutes(link.waitMs));
           }
           throw error;
         } finally {

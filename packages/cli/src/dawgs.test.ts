@@ -487,6 +487,8 @@ describe("--json", () => {
       dawg,
       instructions: "",
       instructionsProblem: null,
+      // Milestone 19: the limits of its own, none at first.
+      budgets: {},
     });
     const edited = await json(["edit", "rex", "--name", "Max"]);
     expect(edited.dawg).toMatchObject({ id: dawg.id, name: "Max" });

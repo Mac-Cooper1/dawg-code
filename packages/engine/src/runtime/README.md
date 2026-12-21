@@ -640,6 +640,11 @@ Phase 6, milestone 2 (docs/specs/phase-6-dawgs.md, "Chats"); the code is in `../
 - **The mode** is the dawg's: `engine.setMode(runtime, mode)` (what `session.setMode`, `/mode` and
   `/plan` use) writes the record and gives it to every chat open here; `runtime.setMode` refuses a
   chat. A chat that entered plan mode by itself is there alone until its plan is answered.
+  A program's mode (milestone 19, `takeOwnMode`) is that session's alone, the stricter of it and the
+  dawg's, worked out again when the dawg's changes; `/clear` carries it on. Its yes to a plan (`once`)
+  ends the plan there, and where the dawg's own mode is plan, until the next turn. So does the
+  person's yes that names no mode, to a plan the chat made by itself; a mode it names that the chat
+  cannot have counts as none.
 - **What a chat does without:** output styles, the status line, the pull request, durable tasks,
   the person's instruction files, MCP servers it was not granted. Its subagents get none of what
   the dawg has not, and no memory of an agent file's own (`memory` is not loaded in a chat).
@@ -687,8 +692,9 @@ keeps a `ConfinedSession` (`../dawgs/confined-session.ts`) that it asks at each 
   its profile ends closing the Keychain's services. `dropHosts()` takes the hosts of the commands
   still running when a grant is taken back.
 - **Settings** come from `loadDawgSettings` (`../dawgs/settings.ts`) when a chat opens and at each
-  reload: the person's own files, and only the ask and deny rules of the files in the home. What
-  was set aside is said once, as a notice.
+  reload: the person's own files, and only the ask and deny rules of the files in the home. Allow
+  rules from flags (`allowedTools`, a program's) are set aside too (milestone 19). What was set aside
+  is said once, as a notice.
 - **Files** the file tools read and write go through `confinedFiles` (the session's file access,
   `../contracts/client-access.ts`), and Grep's ripgrep and Glob's listing run in the sandbox too
   (`../sandbox/inside.ts`); so do mentions, the files kept after shortening, a skill's referenced
@@ -914,6 +920,17 @@ Phase 6, milestone 12 (docs/specs/phase-6-dawgs.md, "Runs, jobs and reports"); t
   transcripts are kept for the last 200 runs or 90 days, whichever keeps more (`pruneRuns`).
 - **Protected:** `inbox/` and `activity.jsonl` join the dawgs' protected paths in every session, and
   are closed to sandboxed commands.
+- **One message by itself** (milestone 19, `runOne`): for a terminal that waits for a report with no
+  dawg-code to run it. Started or not, the runner runs that one message under its inbox's lock and the
+  usual limits, looks at no other, and fires no job. Its asks are refused at once (`NO_WAIT_MS`), since
+  no connection reaches that engine. It takes no host lock (milestone 16) and minds no battery: the run
+  is the work of a person who waits for it. A host that opens meanwhile leaves it alone, and its
+  `dawg.runs` gives the run as `elsewhere`, so the app's question about quitting leaves it out. It answers with the run as it ended, `elsewhere` when another
+  process has the inbox or ran it, or `waits` with why it may not start: the message stays.
+- **With no engine** (milestone 19, `../dawgs/desk.ts`): `DawgDesk` is the dawgs' state, runs, jobs and
+  group chats read and changed from the same files, for `dawg dawgs` and `@dawg/sdk`'s `listDawgs()`.
+  Reading writes nothing and takes no lock (`../dawgs/stored.ts` reads transcripts and event logs
+  bounded, without the session store's index); changing takes the locks the engine takes.
 
 ## A dawg's workspace
 
