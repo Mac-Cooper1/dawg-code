@@ -292,6 +292,16 @@ export class DawgInbox {
     await replaceFile(path.join(folder, `${runId}.started.json`), `${JSON.stringify(body)}\n`);
   }
 
+  /**
+   * Milestone 16 (review): a run that got its session and never began its turn: its message waits
+   * again, as one never started. Never throws.
+   */
+  async notStarted(dawgId: string, runId: string): Promise<void> {
+    const folder = this.#own(dawgId);
+    if (folder === null || !DAWG_RUN_ID_PATTERN.test(runId)) return;
+    await rm(path.join(folder, `${runId}.started.json`), { force: true }).catch(() => {});
+  }
+
   /** A run is over: its message and what said it had started go. Never throws. */
   async done(dawgId: string, message: InboxMessage): Promise<void> {
     const folder = this.#own(dawgId);

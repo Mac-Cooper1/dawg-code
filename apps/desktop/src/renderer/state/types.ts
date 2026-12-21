@@ -992,6 +992,11 @@ export interface AppState {
   keybindings: KeybindingsState | null;
   /** Phase 6: the roster, and the Dawgs tab's forms (dawgs.ts). */
   dawgs: DawgsState;
+  /**
+   * Phase 6, milestone 16: the request of the first job the person approved, under whose card the
+   * offer to keep dawgs working and open at login shows until Done (dawgs/BackgroundOffer.tsx).
+   */
+  awayOffer: string | null;
 }
 
 /** One read of a background command's output (`background.output`). */
@@ -1284,6 +1289,20 @@ export interface AppActions
   setDockBadge(on: boolean): Promise<void>;
   /** Phase 6, milestone 13: mutes a dawg's notifications, or turns them back on. */
   setDawgMuted(dawgId: string, muted: boolean): Promise<void>;
+  /** Phase 6, milestone 16: Settings → Dawgs, "Working while you are away". */
+  setAwaySettings(
+    patch: Pick<
+      DesktopSettingsPatch,
+      "keepDawgsWorking" | "openAtLogin" | "keepAwakeForRuns" | "pauseOnBattery"
+    >,
+  ): Promise<void>;
+  /**
+   * Phase 6, milestone 16: the offer made the first time the person approves a job, under that
+   * job's card, by its request. Made once: false, and nothing shows, when it was made before.
+   */
+  offerBackgroundWork(requestId: string): boolean;
+  /** Milestone 16: the offer's Done. */
+  endBackgroundOffer(): void;
   /** Round 9: the Preview pane's ⋯ menu: keep site data after quitting, and auto-verify. */
   setPreviewSettings(
     patch: Pick<DesktopSettingsPatch, "previewKeepData" | "previewAutoVerify">,

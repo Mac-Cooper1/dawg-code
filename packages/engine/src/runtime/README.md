@@ -762,6 +762,8 @@ with `team.ts` (the teammates in the prompt, `DawgList`) and `line.ts` (one at a
   teammate's words quoted line by line, and an idle chat of an unpaused dawg woken with a turn of
   its own (`wake`, `turn.started.dawgWake`; hooks get `dawg_wake`). A run or a member session is
   never woken; a session closed here takes the note at its next turn here (`HandoffTeam.woken`).
+  Milestone 16: with the battery holding what starts by itself, an idle chat is not woken until the
+  Mac is plugged in (`DawgWakes.pluggedIn`), unless its next turn takes the note first.
   Review: such a note (and a background subagent's or a workflow's result) marks the turn it enters
   as holding text from outside; a wake goes on in the chain the work was handed over in
   (`DawgHandoffs.continueChain`) as background work (`withTurnPriority`); Stop on the row stops
@@ -835,7 +837,19 @@ Phase 6, milestone 12 (docs/specs/phase-6-dawgs.md, "Runs, jobs and reports"); t
   It works only once `start()` is called, which the app's engine host does; `close()` (the engine's
   first step on closing) stops it. Options: `EngineOptions.dawgRuns` (`slots`, the runs at work at
   once across dawgs, at least one, until milestone 11 sizes the model's background room; `lookMs`;
-  `tickMs`).
+  `tickMs`; `host`, what kind of process this is in the host lock).
+- **One host** (milestone 16, `../dawgs/host-lock.ts`). A started runner walks the inboxes only while
+  its process holds `dawgs/host.lock`: the session store's lock, which also says `by` (app or
+  terminal). `start()` takes it; while another live process holds it the runner starts nothing, and
+  takes it over as soon as that one lets go (the lock file is watched) or within 5 seconds of its
+  death. One whose lock was only removed takes it again; one that finds another process's in its
+  place stops what it runs, within a second. `hostLock.take()` says who holds it, for a process that should refuse
+  instead of waiting (`dawg dawgs host`).
+- **On battery** (`holdForBattery`): no run starts by itself; one at work goes on. The process that
+  knows the power says so: the app's main (`dawg-hold`), or `dawg dawgs host`.
+- **Before the model goes** (`stopRuns`): the run at work ends stopped, one that waits on the person
+  is let go as it is, and nothing else starts. Whoever stops the model waits for it: a runner left
+  going fails every message that waits. A message whose run had not begun its turn is put back.
 - **The inbox** (`<id>/inbox/`): `dawg.send` and `dawg dawgs send` leave one file per message
   (`DawgInbox.leave`: at most 100 waiting, 20,000 characters each). A process runs a dawg's messages
   only while it holds `inbox/run.lock` (the session store's lock, taken over from a dead holder), so

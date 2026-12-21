@@ -10,6 +10,7 @@ export * from "./dawg-group-fields.ts";
 export * from "./dawg-group-rounds.ts";
 export * from "./dawg-groups.ts";
 export * from "./dawg-handoffs.ts";
+export * from "./dawg-host.ts";
 export * from "./dawg-job-ask.ts";
 export * from "./dawg-jobs.ts";
 export * from "./dawg-memory.ts";

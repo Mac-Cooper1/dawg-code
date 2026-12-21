@@ -280,6 +280,13 @@ export function createMemoryBridge(options: MemoryBridgeOptions = {}): MemoryBri
       onOpenSession: (listener) => subscribe(openSessionListeners, listener),
       onOpenDawg: () => () => {},
     },
+    // Phase 6, milestone 16: a page has no Quit to ask about.
+    away: {
+      onQuitAsk: () => () => {},
+      answerQuit: async () => null,
+      quitShown: async () => {},
+      pendingQuit: async () => null,
+    },
     permissions: fakePermissions.api,
     web: fakeWeb.api,
     diagnostics: fakeDiagnostics.api,

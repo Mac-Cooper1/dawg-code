@@ -349,6 +349,8 @@ describe("over the protocol", () => {
     expect(await client.request("dawg.settings", {})).toEqual({
       settings: { order: [], hopsPerChain: 1 },
       problem: null,
+      // Milestone 16: no runner works in this engine, and no other process hosts.
+      host: { here: false, holder: null, problem: null, onBattery: false },
     });
     const order = [dawg.id];
     expect((await client.request("dawg.setSettings", { order })).settings).toEqual({

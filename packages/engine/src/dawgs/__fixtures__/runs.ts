@@ -21,6 +21,10 @@ export async function startRuns(
     walkWaitMs?: number;
     walkFreshMs?: number;
     measure?: (home: string, limits: { entries: number; ms: number }) => Promise<HomeMeasure>;
+    /** Milestone 16: leaves the runner unstarted, for a test that starts it later. */
+    start?: boolean;
+    /** Milestone 16: how often a host lock another process holds is looked at. */
+    hostCheckMs?: number;
     /**
      * Milestone 14: background work runs beside the person's own at once, rather than half a
      * minute after their last request: a run a chat left in an inbox starts while the test waits.
@@ -48,6 +52,7 @@ export async function startRuns(
         ...(options.walkWaitMs === undefined ? {} : { walkWaitMs: options.walkWaitMs }),
         walkFreshMs: options.walkFreshMs ?? 50,
         ...(options.measure === undefined ? {} : { measure: options.measure }),
+        ...(options.hostCheckMs === undefined ? {} : { hostCheckMs: options.hostCheckMs }),
       },
       ...(options.gateClock === undefined ? {} : { backgroundWork: { clock: options.gateClock } }),
       ...(options.share === true ? { backgroundWork: { behaviour: () => "share" as const } } : {}),
@@ -62,7 +67,7 @@ export async function startRuns(
         : {}),
     },
   });
-  h.engine.runner.start();
+  if (options.start !== false) h.engine.runner.start();
   return h;
 }
 

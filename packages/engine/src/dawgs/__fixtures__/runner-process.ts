@@ -4,7 +4,9 @@
  *
  *   node runner-process.ts <data root> <home> <endpoint as JSON> <ms>
  *
- * It works until no inbox has held a message for `ms`, then closes and prints "done".
+ * It works until no inbox has held a message for `ms`, then closes and prints "done". Milestone
+ * 16: it takes the dawgs' host lock first, as a terminal's `dawg dawgs host`, and prints "hosting",
+ * or "refused" when another process holds it (it then works only once it takes it over).
  */
 import { readdir } from "node:fs/promises";
 import path from "node:path";
@@ -33,7 +35,7 @@ const engine = new Engine({
   subagents: false,
   pullRequests: false,
   capabilities: { permissionPrompts: true },
-  dawgRuns: { lookMs: 10 },
+  dawgRuns: { lookMs: 10, host: "terminal" },
   environment: async (input) => ({
     cwd: input.cwd,
     additionalDirectories: [...input.additionalDirectories],
@@ -44,6 +46,8 @@ const engine = new Engine({
     git: null,
   }),
 });
+const took = await engine.runner.hostLock.take();
+process.stdout.write(took.taken ? "hosting\n" : "refused\n");
 engine.runner.start();
 
 const dawgs = path.join(storeRoot, "dawgs");

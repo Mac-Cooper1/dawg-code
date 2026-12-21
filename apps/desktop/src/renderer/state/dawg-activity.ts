@@ -56,6 +56,8 @@ export interface ActivityState {
   transcripts: Readonly<Record<SessionId, RunTranscript>>;
   /** "Pause all", as the engine last said; null before it was read. */
   pauseAll: boolean | null;
+  /** Milestone 16: the Mac's battery holds back what would start by itself. */
+  onBattery: boolean;
   /** Review: why the Dawgs settings cannot be read, in the engine's words; nothing runs alone. */
   settingsProblem: string | null;
   /** The default limits on runs, as the settings give them; null before they were read. */
@@ -67,6 +69,7 @@ export const NO_ACTIVITY: ActivityState = {
   open: {},
   transcripts: {},
   pauseAll: null,
+  onBattery: false,
   settingsProblem: null,
   defaults: null,
 };
@@ -372,16 +375,18 @@ export function createActivityRuntime(deps: ActivityDeps): ActivityRuntime {
     }, RUN_LOOK_MS);
   }
 
-  /** What the settings say now: "Pause all", the defaults, and whether they can be read. */
-  function applySettings({ settings, problem }: MethodResult<"dawg.settings">): void {
+  /** What the settings say now: "Pause all", the battery, the defaults, and whether they can be read. */
+  function applySettings({ settings, problem, host }: MethodResult<"dawg.settings">): void {
     change((a) => {
       const next = {
         pauseAll: settings.pauseAll === true,
+        onBattery: host?.onBattery === true,
         settingsProblem: problem,
         defaults: settings.budgets ?? {},
       };
       const same =
         a.pauseAll === next.pauseAll &&
+        a.onBattery === next.onBattery &&
         a.settingsProblem === next.settingsProblem &&
         JSON.stringify(a.defaults) === JSON.stringify(next.defaults);
       return same ? a : { ...a, ...next };

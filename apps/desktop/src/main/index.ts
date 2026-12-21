@@ -22,13 +22,18 @@ import {
   nativeImage,
   nativeTheme,
   type OpenDialogOptions,
+  powerMonitor,
+  powerSaveBlocker,
   type Session,
   safeStorage,
   screen,
   session,
   shell,
+  Tray,
   type WebContents,
 } from "electron";
+import type { AwayState, QuitAnswer, QuitAsk } from "../shared/away.ts";
+import { AWAY_WORDS } from "../shared/away-words.ts";
 import {
   type DesktopSettings,
   type EngineRestartInfo,
@@ -37,8 +42,16 @@ import {
   PlatformInfoSchema,
   PROJECT_URL,
 } from "../shared/bridge.ts";
-import type { MainToHost } from "../shared/engine-host-messages.ts";
+import {
+  type HostToMain,
+  HostToMainSchema,
+  type MainToHost,
+} from "../shared/engine-host-messages.ts";
 import { appLocation, appUrl, describeRefusedSender, isTrustedSender } from "./app-url.ts";
+import { type Away, createAway } from "./away/away.ts";
+import { createAwayInvokeHandlers } from "./away/ipc.ts";
+import { createLeaving, RUNS_STOP_MS } from "./away/leave.ts";
+import { type AwaySystem, electronSystem, startedByTest, stubSystem } from "./away/system.ts";
 import { checkConfigFile } from "./config-files.ts";
 import { dawgFolderTest, NO_PROJECT_IN_A_DAWG_FOLDER } from "./dawg-folders.ts";
 import { createRevealDawgHome } from "./dawg-home.ts";
@@ -336,6 +349,9 @@ else
 
 let mainWindow: BrowserWindow | null = null;
 let supervisor: EngineSupervisor<MessagePortMain> | null = null;
+// Phase 6, milestone 16: dawgs that work while the person is away (away/). Made once the app is
+// ready, since the power monitor is not usable before.
+let away: Away | null = null;
 const ownWebContents = new Set<number>();
 
 const platform: PlatformInfo = PlatformInfoSchema.parse({
@@ -451,6 +467,53 @@ async function start(): Promise<void> {
     supervisor?.post(message);
   });
 
+  const system = awaySystem();
+  away = createAway({
+    system,
+    settings: {
+      get: () => settings.get(),
+      update: async (patch) => {
+        const next = await settings.update(patch);
+        settingsChanged(next);
+        return next;
+      },
+    },
+    askHost: askHostAway,
+    postHost: (message) => supervisor?.post(message),
+    windows: {
+      count: () => ownWindows().length,
+      closeAll: () => {
+        for (const window of ownWindows()) window.close();
+      },
+      open: () => {
+        if (mainWindow && !mainWindow.isDestroyed()) bringForward(mainWindow);
+        else createMainWindow();
+      },
+      openDawg: (dawgId, runId) => void openDawgInMainWindow(dawgId, runId),
+      ask: (question) => {
+        if (!mainWindow || mainWindow.isDestroyed()) createMainWindow();
+        const window = mainWindow as BrowserWindow | null;
+        if (!window) return;
+        // A page that died could never be answered: it is loaded again, and asks for the question.
+        if (window.webContents.isCrashed()) window.webContents.reload();
+        bringForward(window);
+        sendWhenLoaded(window.webContents, IPC.awayQuitAsk, question);
+      },
+    },
+    // Not in a test, where nobody could answer it.
+    ...(system.stubbed ? {} : { askPlainly: askQuitPlainly }),
+    dock: {
+      hide: () => app.dock?.hide(),
+      show: () => void app.dock?.show(),
+    },
+    quit: () => app.quit(),
+    log: (message) => log(`[away] ${message}`),
+  });
+  // Opened at login: hidden, in the menu bar, with no window.
+  const openWindow = await away.start();
+  // An update being installed quits without asking.
+  autoUpdater.on("before-quit-for-update", () => away?.letQuit());
+
   const dawgTrash = createDawgTrash({
     dataRoot,
     env: process.env,
@@ -467,6 +530,10 @@ async function start(): Promise<void> {
       // Before any window's connection, so every session sees it (messages keep their order).
       const message: MainToHost = { type: "web-config", search: web.hostConfig() };
       child.postMessage(message, []);
+      // Phase 6, milestone 16: and whether the battery holds new runs back.
+      if (away) child.postMessage(away.holdMessage(), []);
+      // One that takes another's place while dawg-code quits starts no run: the models are going.
+      if (leaving.begun) child.postMessage({ type: "stop-runs", requestId: "leaving" }, []);
       return child;
     },
     createChannel: () => {
@@ -474,7 +541,11 @@ async function start(): Promise<void> {
       return { engineEnd: port1, clientEnd: port2 };
     },
     log: (message) => log(`[supervisor] ${message}`),
-    onGaveUp: (reason) => void showEngineFailure(reason),
+    onGaveUp: (reason) => {
+      // Phase 6, milestone 16: no run is at work without an engine, so nothing keeps the Mac awake.
+      away?.hostMessage({ type: "dawg-working", runs: 0 });
+      void showEngineFailure(reason);
+    },
     onMessage: (message, reply) => {
       void answerHostMessage(models, message, (line) => log(`[models] ${line}`)).then((answer) => {
         if (answer) reply(answer);
@@ -485,6 +556,8 @@ async function start(): Promise<void> {
       });
       // Phase 6, milestone 13: what the person is told of the dawgs, window or none.
       tellOfDawgs(notifications, message);
+      // Phase 6, milestone 16: the work that goes on while the person is away.
+      hearHostAway(message);
     },
   });
   supervisor.start();
@@ -494,8 +567,11 @@ async function start(): Promise<void> {
   // The menus follow the window with focus.
   app.on("browser-window-focus", () => menuBar.render());
 
-  createMainWindow();
+  if (openWindow) createMainWindow();
+  // Phase 6, milestone 16 (second look): brought to the front, it is in use, as by a click in it.
+  app.on("did-become-active", () => away?.used());
   app.on("activate", () => {
+    away?.used();
     if (BrowserWindow.getAllWindows().length === 0) createMainWindow();
   });
 }
@@ -513,6 +589,109 @@ function engineHostEnv(): Record<string, string> {
   env.DAWG_VERSION = app.getVersion();
   if (process.env.DAWG_MOCK_SPEED !== undefined) env.DAWG_MOCK_SPEED = process.env.DAWG_MOCK_SPEED;
   return env;
+}
+
+/**
+ * Phase 6, milestone 16: macOS's menu bar item, login item, sleep blocker and power, or stand-ins
+ * that record what was asked when a test started this copy (away/system.ts).
+ */
+function awaySystem(): AwaySystem {
+  if (startedByTest({ env: launchEnv, hasSwitch: (name) => app.commandLine.hasSwitch(name) })) {
+    const stand = stubSystem({
+      // A test may have this launch count as the login item's.
+      openedAtLogin: launchEnv.DAWG_TEST_OPENED_AT_LOGIN === "1",
+      letQuit: () => away?.letQuit(),
+    });
+    // For the end-to-end tests to read and drive: never there outside a test.
+    (globalThis as unknown as { __dawgAway?: unknown }).__dawgAway = stand.stubs;
+    return stand;
+  }
+  return electronSystem({
+    createTray: (image) => new Tray(image as Electron.NativeImage),
+    image: (bitmaps) => {
+      const [first, ...more] = bitmaps;
+      if (first === undefined) return nativeImage.createEmpty();
+      const image = nativeImage.createFromBuffer(first.pixels, {
+        width: first.width,
+        height: first.height,
+        scaleFactor: first.scaleFactor,
+      });
+      for (const bitmap of more) {
+        image.addRepresentation({
+          scaleFactor: bitmap.scaleFactor,
+          width: bitmap.width,
+          height: bitmap.height,
+          buffer: bitmap.pixels,
+        });
+      }
+      image.setTemplateImage(true);
+      return image;
+    },
+    buildMenu: (template) => Menu.buildFromTemplate(template),
+    setLoginItem: (open) => app.setLoginItemSettings({ openAtLogin: open }),
+    loginItem: () => app.getLoginItemSettings(),
+    isPackaged: app.isPackaged,
+    blocker: powerSaveBlocker,
+    onBattery: () => powerMonitor.isOnBatteryPower(),
+    onPower: (event, listener) => {
+      powerMonitor.on(event as "on-battery", listener);
+    },
+    log: (message) => log(`[away] ${message}`),
+  });
+}
+
+/** Phase 6, milestone 16: the Quit question without a page to show it. */
+async function askQuitPlainly(question: QuitAsk, problem: string | null): Promise<QuitAnswer> {
+  const answers: { label: string; answer: QuitAnswer }[] = [
+    { label: AWAY_WORDS.quit, answer: "quit" },
+    ...(question.canKeep ? [{ label: AWAY_WORDS.keepWorking, answer: "keep" as const }] : []),
+    { label: AWAY_WORDS.cancel, answer: "cancel" },
+  ];
+  const { response } = await dialog.showMessageBox({
+    type: "warning",
+    message: question.completely ? AWAY_WORDS.quitCompletelyTitle : AWAY_WORDS.quitTitle,
+    detail: [problem, AWAY_WORDS.quitText(question)].filter(Boolean).join("\n\n"),
+    buttons: answers.map(({ label }) => label),
+    defaultId: answers.length - 1,
+    cancelId: answers.length - 1,
+  });
+  return answers[response]?.answer ?? "cancel";
+}
+
+/** Phase 6, milestone 16: what main waits to hear from the engine host, by request id. */
+const awayWaits = new Map<string, (answer: HostToMain | null) => void>();
+let awayAskCount = 0;
+/** How long main waits for the engine host to say what work there is. */
+const AWAY_ASK_MS = 3000;
+
+/** Asks the engine host, and waits so long for its answer. Null when none runs, or none comes. */
+function askEngineHost(type: "away-ask" | "stop-runs", ms: number): Promise<HostToMain | null> {
+  awayAskCount += 1;
+  const requestId = `away-${awayAskCount}`;
+  if (supervisor?.post({ type, requestId }) !== true) return Promise.resolve(null);
+  return new Promise((resolve) => {
+    const settle = (answer: HostToMain | null) => {
+      clearTimeout(timer);
+      awayWaits.delete(requestId);
+      resolve(answer);
+    };
+    const timer = setTimeout(() => settle(null), ms);
+    awayWaits.set(requestId, settle);
+  });
+}
+
+async function askHostAway(): Promise<AwayState | null> {
+  const answer = await askEngineHost("away-ask", AWAY_ASK_MS);
+  return answer?.type === "away-state" ? answer.state : null;
+}
+
+function hearHostAway(raw: unknown): void {
+  const parsed = HostToMainSchema.safeParse(raw);
+  if (!parsed.success) return;
+  const message = parsed.data;
+  if (message.type === "away-state" || message.type === "runs-stopped") {
+    awayWaits.get(message.requestId)?.(message);
+  } else away?.hostMessage(message);
 }
 
 /** A packaged build takes its icon from the bundle; unpackaged, Electron's own would show. */
@@ -537,6 +716,8 @@ function broadcast(channel: string, value: unknown): void {
 }
 
 function createMainWindow(): void {
+  // Phase 6, milestone 16: from the menu bar, the Dock icon comes back with the window.
+  away?.windowOpening();
   const bounds = initialBounds(screen.getPrimaryDisplay().workArea);
   const window = new BrowserWindow({
     ...bounds,
@@ -590,6 +771,12 @@ function createMainWindow(): void {
   window.webContents.on("did-start-navigation", (details) => {
     if (details.isMainFrame && !details.isSameDocument) menuBar.pageLoading(contentsId);
   });
+  // Phase 6, milestone 16 (review): the person is at work in it: a shutdown may be called off.
+  window.webContents.on("input-event", (_event, input) => {
+    if (input.type === "mouseDown" || input.type === "rawKeyDown" || input.type === "keyDown") {
+      away?.used();
+    }
+  });
   window.webContents.once("destroyed", () => {
     ownWebContents.delete(contentsId);
     menuBar.windowClosed(contentsId);
@@ -599,6 +786,8 @@ function createMainWindow(): void {
   });
   window.on("closed", () => {
     if (mainWindow === window) mainWindow = null;
+    // Phase 6, milestone 16: the Quit question closed unanswered is Cancel.
+    away?.windowClosed();
   });
 
   void window.loadURL(appUrl(location)).catch((error: unknown) => {
@@ -696,6 +885,18 @@ function updateWindowBackgrounds(): void {
 // IPC
 // ---------------------------------------------------------------------------------------------
 
+/** A setting changed, from any window or from main: everything that follows one, and the windows. */
+function settingsChanged(value: DesktopSettings): void {
+  applyAppearance(value);
+  notifications.settingsChanged(value);
+  updates.settingsChanged(value);
+  // Phase 6, milestone 16: the menu bar item, the login item, the sleep blocker, the battery.
+  away?.settingsChanged(value);
+  for (const window of BrowserWindow.getAllWindows()) {
+    window.webContents.send(IPC.settingsChanged, value);
+  }
+}
+
 function trusted(event: IpcMainEvent | IpcMainInvokeEvent, channel: string): boolean {
   const isOwn = (id: number) => ownWebContents.has(id);
   const ok = isTrustedSender(event, location, isOwn);
@@ -723,14 +924,7 @@ function registerIpc(): void {
     }),
     ownerOf: (sender) => String(sender.id),
     windowIdFor: () => "main",
-    settingsChanged: (value) => {
-      applyAppearance(value);
-      notifications.settingsChanged(value);
-      updates.settingsChanged(value);
-      for (const window of BrowserWindow.getAllWindows()) {
-        window.webContents.send(IPC.settingsChanged, value);
-      }
-    },
+    settingsChanged,
     chooseFolder: async (sender, options) => {
       const owner = BrowserWindow.fromWebContents(sender);
       const dialogOptions: OpenDialogOptions = {
@@ -780,6 +974,8 @@ function registerIpc(): void {
     ...createWebInvokeHandlers<WebContents>(web),
     ...createKeybindingsInvokeHandlers<WebContents>(keybindings),
     ...createUpdatesInvokeHandlers<WebContents>(updates),
+    // Phase 6, milestone 16: the Quit question's answer.
+    ...createAwayInvokeHandlers<WebContents>(() => away),
     ...createPreviewInvokeHandlers(previewServices),
     ...createDiagnosticsInvokeHandlers<WebContents>({
       service: diagnostics,
@@ -866,23 +1062,21 @@ async function showEngineFailure(reason: string): Promise<void> {
 // Quit
 // ---------------------------------------------------------------------------------------------
 
-// The runtime stops before the app goes: no llama-server outlives it. Quitting waits for that,
-// at most `QUIT_GRACE_MS` (llama-server gets SIGTERM, then SIGKILL after 10 s).
-const QUIT_GRACE_MS = 12_000;
-let modelsStopped = false;
-app.on("before-quit", (event) => {
-  if (modelsStopped) return;
-  event.preventDefault();
-  modelsStopped = true;
-  const timeout = new Promise<void>((resolve) => setTimeout(resolve, QUIT_GRACE_MS).unref());
+// The runtime stops before the app goes: no llama-server outlives it. Phase 6, milestone 16
+// (review): and the dawgs' runs before the runtime, or each would fail for want of it, and every
+// waiting message after them (away/leave.ts).
+const leaving = createLeaving({
+  stopRuns: () => askEngineHost("stop-runs", RUNS_STOP_MS),
   // Round 6 (security review): each preview server's process group gets SIGTERM, then SIGKILL
   // after 3 s, meanwhile (preview/servers.ts). Never rejects.
-  const previewServersStopped = previewServers.stopAll();
-  void Promise.race([Promise.all([models.dispose(), previewServersStopped]), timeout])
-    .catch((error: unknown) => {
-      log(`Stopping the models failed: ${error instanceof Error ? error.message : String(error)}`);
-    })
-    .finally(() => app.quit());
+  stopModels: () => Promise.all([models.dispose(), previewServers.stopAll()]),
+  quit: () => app.quit(),
+  log: (message) => log(`[away] ${message}`),
+});
+app.on("before-quit", (event) => {
+  // Phase 6, milestone 16: to the menu bar, or a question first, when dawgs work.
+  if (away?.beforeQuit(event)) return;
+  leaving.beforeQuit(event, away?.shuttingDown === true);
 });
 
 app.on("will-quit", () => {
@@ -898,6 +1092,8 @@ app.on("will-quit", () => {
   updates.close();
   // A notification clicked after quitting would reach nothing.
   notifications.closeAll();
+  // Phase 6, milestone 16: the menu bar item goes, and the Mac may sleep.
+  away?.dispose();
 });
 
 // On macOS the app stays open with no windows; the Dock icon brings one back ("activate").
@@ -915,6 +1111,11 @@ if (!app.requestSingleInstanceLock()) {
   log("Another dawg-code is already running; focusing it instead.");
   app.quit();
 } else {
-  app.on("second-instance", () => focusMainWindow());
+  // Phase 6, milestone 16: from the menu bar, with no window, one is opened.
+  app.on("second-instance", () => {
+    if (mainWindow) focusMainWindow();
+    // Not while the app still starts: that opens its own.
+    else if (supervisor) createMainWindow();
+  });
   void app.whenReady().then(start);
 }
