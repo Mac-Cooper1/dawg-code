@@ -663,6 +663,22 @@ describe("OpenAI pass-through", () => {
     ]);
   });
 
+  test("GET /props goes to the upstream's root; other methods on it get 404", async () => {
+    const props = { chat_template_caps: { reasoning_effort_levels: ["low", "medium", "xhigh"] } };
+    const s = await setup((req, res) => sendJson(res, 200, { ...props, path: req.url }));
+    const got = await rawRequest(`${s.proxy.url}/props`);
+    expect(got.status).toBe(200);
+    expect(JSON.parse(got.body.toString("utf8"))).toEqual({ ...props, path: "/props" });
+    const posted = await rawRequest(`${s.proxy.url}/props`, { method: "POST", body: "{}" });
+    expect(posted.status).toBe(404);
+    expect(s.upstream.requests.map((r) => `${r.method} ${r.url}`)).toEqual(["GET /props"]);
+    const records = await s.records();
+    expect(records.map((r) => [r.api, r.method, r.path, r.status])).toEqual([
+      ["other", "GET", "/props", 200],
+      ["other", "POST", "/props", 404],
+    ]);
+  });
+
   test("an upstream base URL with a path prefix keeps the prefix", async () => {
     const s = await setup((req, res) => sendJson(res, 200, { url: req.url }));
     await s.proxy.close();
@@ -677,6 +693,8 @@ describe("OpenAI pass-through", () => {
       body: "{}",
     });
     expect(JSON.parse(res.body.toString("utf8"))).toEqual({ url: "/api/v1/chat/completions" });
+    const props = await rawRequest(`${proxy.url}/props`);
+    expect(JSON.parse(props.body.toString("utf8"))).toEqual({ url: "/api/props" });
     await proxy.close();
   });
 
