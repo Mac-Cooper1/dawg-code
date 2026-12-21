@@ -1,0 +1,1671 @@
+{
+  "started": "2026-12-18T02:52:51.972Z",
+  "window": 32768,
+  "cacheSettings": {
+    "cacheRamMiB": 4096,
+    "ctxCheckpoints": 8,
+    "checkpointMinStep": 256
+  },
+  "newTokens": 200,
+  "rows": [
+    {
+      "mode": "cache-ram-4096",
+      "size": 5000,
+      "launchArgs": [
+        "-m",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "18080",
+        "--api-key-file",
+        "-c",
+        "40960",
+        "-np",
+        "2",
+        "-ngl",
+        "all",
+        "--no-ui",
+        "--slot-save-path",
+        "--cache-ram",
+        "4096",
+        "--ctx-checkpoints",
+        "8",
+        "--checkpoint-min-step",
+        "256",
+        "--log-file",
+        "--kv-unified",
+        "--kv-unified-per-slot",
+        "32768",
+        "--alias",
+        "huihui-qwen3.8-27b-abliterated",
+        "--offline",
+        "-lv",
+        "4"
+      ],
+      "events": [
+        {
+          "turn": 1,
+          "who": "A",
+          "first": true,
+          "wallMs": 88669,
+          "promptMs": 88667,
+          "promptN": 5200,
+          "cacheN": 0,
+          "promptPerS": 58.6,
+          "genN": 1,
+          "genPerS": 0,
+          "totalMs": 88669,
+          "memory": {
+            "footprintMiB": 3375,
+            "peakMiB": 3375,
+            "swapUsedMiB": 1406.44,
+            "freePct": 16
+          },
+          "log": [
+            "0.01.840.439 I slot process_sing: id  1 | task -1 | saving idle slot to prompt cache"
+          ]
+        },
+        {
+          "turn": 2,
+          "who": "B",
+          "first": true,
+          "wallMs": 88667,
+          "promptMs": 88528,
+          "promptN": 5200,
+          "cacheN": 0,
+          "promptPerS": 58.7,
+          "genN": 1,
+          "genPerS": 0,
+          "totalMs": 88667,
+          "memory": {
+            "footprintMiB": 4149,
+            "peakMiB": 4159,
+            "swapUsedMiB": 1382.44,
+            "freePct": 9
+          },
+          "log": [
+            "1.30.573.396 I srv  get_availabl: updating prompt cache",
+            "1.30.694.784 I srv        update:  - cache state: 1 prompts, 773.998 MiB (limits: 4096.000 MiB, 40960 tokens, 40960 est)",
+            "1.30.694.787 I srv  get_availabl: prompt cache update took 121.39 ms",
+            "1.30.694.848 I slot process_sing: id  1 | task -1 | saving idle slot to prompt cache",
+            "1.30.694.893 I slot   operator(): id  0 | task 6 | forcing full prompt re-processing due to lack of cache data (likely due to SWA or hybrid/recurrent memory, see https://github.com/ggml-org/llama.cpp/pull/13194#issuecomm"
+          ]
+        },
+        {
+          "turn": 3,
+          "who": "A",
+          "first": false,
+          "wallMs": 9218,
+          "promptMs": 9029,
+          "promptN": 516,
+          "cacheN": 4684,
+          "promptPerS": 57.1,
+          "genN": 1,
+          "genPerS": 0,
+          "totalMs": 9218,
+          "memory": {
+            "footprintMiB": 4143,
+            "peakMiB": 4625,
+            "swapUsedMiB": 1500.44,
+            "freePct": 10
+          },
+          "log": [
+            "2.59.344.299 I srv  get_availabl: updating prompt cache",
+            "2.59.528.061 I srv        update:  - cache state: 1 prompts, 773.998 MiB (limits: 4096.000 MiB, 40960 tokens, 40960 est)",
+            "2.59.528.069 I srv  get_availabl: prompt cache update took 183.77 ms",
+            "2.59.528.547 I slot process_sing: id  1 | task -1 | saving idle slot to prompt cache",
+            "2.59.549.394 I slot   operator(): id  0 | task 12 | restored context checkpoint (pos_min = 4683, pos_max = 4683, n_tokens = 4684, n_past = 4684, size = 149.626 MiB)"
+          ]
+        },
+        {
+          "turn": 4,
+          "who": "B",
+          "first": false,
+          "wallMs": 9259,
+          "promptMs": 9031,
+          "promptN": 516,
+          "cacheN": 4684,
+          "promptPerS": 57.1,
+          "genN": 1,
+          "genPerS": 0,
+          "totalMs": 9259,
+          "memory": {
+            "footprintMiB": 4143,
+            "peakMiB": 4625,
+            "swapUsedMiB": 1673.94,
+            "freePct": 11
+          },
+          "log": [
+            "3.08.615.865 I srv  get_availabl: updating prompt cache",
+            "3.08.840.386 I srv        update:  - cache state: 1 prompts, 773.998 MiB (limits: 4096.000 MiB, 40960 tokens, 40960 est)",
+            "3.08.840.392 I srv  get_availabl: prompt cache update took 224.53 ms",
+            "3.08.840.450 I slot process_sing: id  1 | task -1 | saving idle slot to prompt cache",
+            "3.08.861.088 I slot   operator(): id  0 | task 15 | restored context checkpoint (pos_min = 4683, pos_max = 4683, n_tokens = 4684, n_past = 4684, size = 149.626 MiB)"
+          ]
+        },
+        {
+          "turn": 5,
+          "who": "A",
+          "first": false,
+          "wallMs": 9112,
+          "promptMs": 9006,
+          "promptN": 516,
+          "cacheN": 4684,
+          "promptPerS": 57.3,
+          "genN": 1,
+          "genPerS": 0,
+          "totalMs": 9112,
+          "memory": {
+            "footprintMiB": 4618,
+            "peakMiB": 4625,
+            "swapUsedMiB": 1665.94,
+            "freePct": 15
+          },
+          "log": [
+            "3.17.942.165 I srv  get_availabl: updating prompt cache",
+            "3.18.045.013 I srv        update:  - cache state: 1 prompts, 773.998 MiB (limits: 4096.000 MiB, 40960 tokens, 40960 est)",
+            "3.18.045.018 I srv  get_availabl: prompt cache update took 102.85 ms",
+            "3.18.045.058 I slot process_sing: id  1 | task -1 | saving idle slot to prompt cache",
+            "3.18.066.437 I slot   operator(): id  0 | task 18 | restored context checkpoint (pos_min = 4683, pos_max = 4683, n_tokens = 4684, n_past = 4684, size = 149.626 MiB)"
+          ]
+        }
+      ],
+      "warm": [],
+      "memoryStart": {
+        "footprintMiB": 3017,
+        "peakMiB": 3017,
+        "swapUsedMiB": 1486.44,
+        "freePct": 17
+      },
+      "median": {
+        "totalMs": 9218,
+        "promptMs": 9029
+      }
+    },
+    {
+      "mode": "cache-ram-0",
+      "size": 5000,
+      "launchArgs": [
+        "-m",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "18080",
+        "--api-key-file",
+        "-c",
+        "40960",
+        "-np",
+        "2",
+        "-ngl",
+        "all",
+        "--no-ui",
+        "--slot-save-path",
+        "--cache-ram",
+        "0",
+        "--ctx-checkpoints",
+        "8",
+        "--checkpoint-min-step",
+        "256",
+        "--log-file",
+        "--kv-unified",
+        "--kv-unified-per-slot",
+        "32768",
+        "--alias",
+        "huihui-qwen3.8-27b-abliterated",
+        "--offline",
+        "-lv",
+        "4"
+      ],
+      "events": [
+        {
+          "turn": 1,
+          "who": "A",
+          "first": true,
+          "wallMs": 87278,
+          "promptMs": 87277,
+          "promptN": 5200,
+          "cacheN": 0,
+          "promptPerS": 59.6,
+          "genN": 1,
+          "genPerS": 0,
+          "totalMs": 87278,
+          "memory": {
+            "footprintMiB": 3351,
+            "peakMiB": 3366,
+            "swapUsedMiB": 1593.94,
+            "freePct": 17
+          },
+          "log": []
+        },
+        {
+          "turn": 2,
+          "who": "B",
+          "first": true,
+          "wallMs": 87594,
+          "promptMs": 87593,
+          "promptN": 5200,
+          "cacheN": 0,
+          "promptPerS": 59.4,
+          "genN": 1,
+          "genPerS": 0,
+          "totalMs": 87594,
+          "memory": {
+            "footprintMiB": 3356,
+            "peakMiB": 3369,
+            "swapUsedMiB": 1497.94,
+            "freePct": 18
+          },
+          "log": [
+            "1.29.165.279 I slot   operator(): id  0 | task 6 | forcing full prompt re-processing due to lack of cache data (likely due to SWA or hybrid/recurrent memory, see https://github.com/ggml-org/llama.cpp/pull/13194#issuecomm"
+          ]
+        },
+        {
+          "turn": 3,
+          "who": "A",
+          "first": false,
+          "wallMs": 87699,
+          "promptMs": 87693,
+          "promptN": 5200,
+          "cacheN": 0,
+          "promptPerS": 59.3,
+          "genN": 1,
+          "genPerS": 0,
+          "totalMs": 87699,
+          "memory": {
+            "footprintMiB": 3375,
+            "peakMiB": 3393,
+            "swapUsedMiB": 1369.88,
+            "freePct": 16
+          },
+          "log": [
+            "2.56.817.786 I slot   operator(): id  0 | task 12 | forcing full prompt re-processing due to lack of cache data (likely due to SWA or hybrid/recurrent memory, see https://github.com/ggml-org/llama.cpp/pull/13194#issuecom"
+          ]
+        },
+        {
+          "turn": 4,
+          "who": "B",
+          "first": false,
+          "wallMs": 87937,
+          "promptMs": 87913,
+          "promptN": 5200,
+          "cacheN": 0,
+          "promptPerS": 59.1,
+          "genN": 1,
+          "genPerS": 0,
+          "totalMs": 87937,
+          "memory": {
+            "footprintMiB": 3369,
+            "peakMiB": 3393,
+            "swapUsedMiB": 1642.81,
+            "freePct": 17
+          },
+          "log": [
+            "4.24.580.631 I slot   operator(): id  0 | task 18 | forcing full prompt re-processing due to lack of cache data (likely due to SWA or hybrid/recurrent memory, see https://github.com/ggml-org/llama.cpp/pull/13194#issuecom"
+          ]
+        },
+        {
+          "turn": 5,
+          "who": "A",
+          "first": false,
+          "wallMs": 87806,
+          "promptMs": 87801,
+          "promptN": 5200,
+          "cacheN": 0,
+          "promptPerS": 59.2,
+          "genN": 1,
+          "genPerS": 0,
+          "totalMs": 87806,
+          "memory": {
+            "footprintMiB": 3369,
+            "peakMiB": 3393,
+            "swapUsedMiB": 1618.81,
+            "freePct": 18
+          },
+          "log": [
+            "5.52.735.895 I slot   operator(): id  0 | task 24 | forcing full prompt re-processing due to lack of cache data (likely due to SWA or hybrid/recurrent memory, see https://github.com/ggml-org/llama.cpp/pull/13194#issuecom"
+          ]
+        }
+      ],
+      "warm": [],
+      "memoryStart": {
+        "footprintMiB": 3017,
+        "peakMiB": 3017,
+        "swapUsedMiB": 1625.94,
+        "freePct": 16
+      },
+      "median": {
+        "totalMs": 87806,
+        "promptMs": 87801
+      }
+    },
+    {
+      "mode": "disk",
+      "size": 5000,
+      "launchArgs": [
+        "-m",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "18080",
+        "--api-key-file",
+        "-c",
+        "40960",
+        "-np",
+        "2",
+        "-ngl",
+        "all",
+        "--no-ui",
+        "--slot-save-path",
+        "--cache-ram",
+        "0",
+        "--ctx-checkpoints",
+        "8",
+        "--checkpoint-min-step",
+        "256",
+        "--log-file",
+        "--kv-unified",
+        "--kv-unified-per-slot",
+        "32768",
+        "--alias",
+        "huihui-qwen3.8-27b-abliterated",
+        "--offline",
+        "-lv",
+        "4"
+      ],
+      "events": [
+        {
+          "turn": 1,
+          "who": "A",
+          "first": false,
+          "restore": {
+            "wallMs": 297,
+            "restoreMs": 296.481,
+            "tokens": 5000,
+            "bytes": 798503612
+          },
+          "wallMs": 3944,
+          "promptMs": 3943,
+          "promptN": 200,
+          "cacheN": 5000,
+          "promptPerS": 50.7,
+          "genN": 1,
+          "genPerS": 0,
+          "totalMs": 4241,
+          "memory": {
+            "footprintMiB": 3682,
+            "peakMiB": 3686,
+            "swapUsedMiB": 1586.75,
+            "freePct": 15
+          },
+          "log": []
+        },
+        {
+          "turn": 2,
+          "who": "B",
+          "first": false,
+          "restore": {
+            "wallMs": 299,
+            "restoreMs": 298.29,
+            "tokens": 5000,
+            "bytes": 798503612
+          },
+          "wallMs": 3955,
+          "promptMs": 3953,
+          "promptN": 200,
+          "cacheN": 5000,
+          "promptPerS": 50.6,
+          "genN": 1,
+          "genPerS": 0,
+          "totalMs": 4254,
+          "memory": {
+            "footprintMiB": 3682,
+            "peakMiB": 3688,
+            "swapUsedMiB": 1586.75,
+            "freePct": 15
+          },
+          "log": []
+        },
+        {
+          "turn": 3,
+          "who": "A",
+          "first": false,
+          "restore": {
+            "wallMs": 247,
+            "restoreMs": 246.33,
+            "tokens": 5000,
+            "bytes": 798503612
+          },
+          "wallMs": 3998,
+          "promptMs": 3996,
+          "promptN": 200,
+          "cacheN": 5000,
+          "promptPerS": 50,
+          "genN": 1,
+          "genPerS": 0,
+          "totalMs": 4245,
+          "memory": {
+            "footprintMiB": 3682,
+            "peakMiB": 3696,
+            "swapUsedMiB": 1586.75,
+            "freePct": 16
+          },
+          "log": []
+        },
+        {
+          "turn": 4,
+          "who": "B",
+          "first": false,
+          "restore": {
+            "wallMs": 303,
+            "restoreMs": 302.099,
+            "tokens": 5000,
+            "bytes": 798503612
+          },
+          "wallMs": 3972,
+          "promptMs": 3970,
+          "promptN": 200,
+          "cacheN": 5000,
+          "promptPerS": 50.4,
+          "genN": 1,
+          "genPerS": 0,
+          "totalMs": 4275,
+          "memory": {
+            "footprintMiB": 3682,
+            "peakMiB": 3696,
+            "swapUsedMiB": 1586.75,
+            "freePct": 14
+          },
+          "log": []
+        }
+      ],
+      "warm": [
+        {
+          "who": "A",
+          "read": {
+            "wallMs": 84272,
+            "promptMs": 84270,
+            "promptN": 5000,
+            "cacheN": 0,
+            "promptPerS": 59.3,
+            "genN": 1,
+            "genPerS": 0
+          },
+          "saves": [
+            {
+              "wallMs": 301,
+              "saveMs": 298.766,
+              "tokens": 5000
+            },
+            {
+              "wallMs": 437,
+              "saveMs": 435.912,
+              "tokens": 5000
+            },
+            {
+              "wallMs": 427,
+              "saveMs": 425.996,
+              "tokens": 5000
+            }
+          ],
+          "fileBytes": 798503612
+        },
+        {
+          "who": "B",
+          "read": {
+            "wallMs": 84816,
+            "promptMs": 84815,
+            "promptN": 5000,
+            "cacheN": 0,
+            "promptPerS": 59,
+            "genN": 1,
+            "genPerS": 0
+          },
+          "saves": [
+            {
+              "wallMs": 268,
+              "saveMs": 267.58,
+              "tokens": 5000
+            },
+            {
+              "wallMs": 442,
+              "saveMs": 440.837,
+              "tokens": 5000
+            },
+            {
+              "wallMs": 413,
+              "saveMs": 412.413,
+              "tokens": 5000
+            }
+          ],
+          "fileBytes": 798503612
+        }
+      ],
+      "memoryStart": {
+        "footprintMiB": 3017,
+        "peakMiB": 3017,
+        "swapUsedMiB": 1618.81,
+        "freePct": 18
+      },
+      "savedAfterTurn": {
+        "wallMs": 3954,
+        "promptMs": 3953,
+        "promptN": 200,
+        "cacheN": 5000,
+        "promptPerS": 50.6,
+        "genN": 1,
+        "genPerS": 0
+      },
+      "median": {
+        "totalMs": 4249.5,
+        "promptMs": 3961.5,
+        "restoreMs": 298
+      }
+    },
+    {
+      "mode": "cache-ram-4096",
+      "size": 10000,
+      "launchArgs": [
+        "-m",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "18080",
+        "--api-key-file",
+        "-c",
+        "40960",
+        "-np",
+        "2",
+        "-ngl",
+        "all",
+        "--no-ui",
+        "--slot-save-path",
+        "--cache-ram",
+        "4096",
+        "--ctx-checkpoints",
+        "8",
+        "--checkpoint-min-step",
+        "256",
+        "--log-file",
+        "--kv-unified",
+        "--kv-unified-per-slot",
+        "32768",
+        "--alias",
+        "huihui-qwen3.8-27b-abliterated",
+        "--offline",
+        "-lv",
+        "4"
+      ],
+      "events": [
+        {
+          "turn": 1,
+          "who": "A",
+          "first": true,
+          "wallMs": 176784,
+          "promptMs": 176757,
+          "promptN": 10200,
+          "cacheN": 0,
+          "promptPerS": 57.7,
+          "genN": 1,
+          "genPerS": 0,
+          "totalMs": 176784,
+          "memory": {
+            "footprintMiB": 3364,
+            "peakMiB": 3364,
+            "swapUsedMiB": 1570.75,
+            "freePct": 17
+          },
+          "log": [
+            "0.01.821.791 I slot process_sing: id  1 | task -1 | saving idle slot to prompt cache"
+          ]
+        },
+        {
+          "turn": 2,
+          "who": "B",
+          "first": true,
+          "wallMs": 177447,
+          "promptMs": 177216,
+          "promptN": 10200,
+          "cacheN": 0,
+          "promptPerS": 57.6,
+          "genN": 1,
+          "genPerS": 0,
+          "totalMs": 177447,
+          "memory": {
+            "footprintMiB": 4475,
+            "peakMiB": 4486,
+            "swapUsedMiB": 1540,
+            "freePct": 9
+          },
+          "log": [
+            "2.58.635.414 I srv  get_availabl: updating prompt cache",
+            "2.58.834.870 I srv        update:  - cache state: 1 prompts, 1086.612 MiB (limits: 4096.000 MiB, 40960 tokens, 40960 est)",
+            "2.58.835.149 I srv  get_availabl: prompt cache update took 199.73 ms",
+            "2.58.835.191 I slot process_sing: id  1 | task -1 | saving idle slot to prompt cache",
+            "2.58.835.237 I slot   operator(): id  0 | task 8 | forcing full prompt re-processing due to lack of cache data (likely due to SWA or hybrid/recurrent memory, see https://github.com/ggml-org/llama.cpp/pull/13194#issuecomm"
+          ]
+        },
+        {
+          "turn": 3,
+          "who": "A",
+          "first": false,
+          "wallMs": 13817,
+          "promptMs": 10131,
+          "promptN": 516,
+          "cacheN": 9684,
+          "promptPerS": 50.9,
+          "genN": 1,
+          "genPerS": 0,
+          "totalMs": 13817,
+          "memory": {
+            "footprintMiB": 4466,
+            "peakMiB": 5263,
+            "swapUsedMiB": 1999.88,
+            "freePct": 13
+          },
+          "log": [
+            "5.56.203.461 I srv  get_availabl: updating prompt cache",
+            "5.59.883.191 I srv        update:  - cache state: 1 prompts, 1086.612 MiB (limits: 4096.000 MiB, 40960 tokens, 40960 est)",
+            "5.59.883.204 I srv  get_availabl: prompt cache update took 3679.74 ms",
+            "5.59.883.800 I slot process_sing: id  1 | task -1 | saving idle slot to prompt cache",
+            "6.00.367.571 I slot   operator(): id  0 | task 16 | restored context checkpoint (pos_min = 9683, pos_max = 9683, n_tokens = 9684, n_past = 9684, size = 149.626 MiB)"
+          ]
+        },
+        {
+          "turn": 4,
+          "who": "B",
+          "first": false,
+          "wallMs": 10429,
+          "promptMs": 10147,
+          "promptN": 516,
+          "cacheN": 9684,
+          "promptPerS": 50.9,
+          "genN": 1,
+          "genPerS": 0,
+          "totalMs": 10429,
+          "memory": {
+            "footprintMiB": 4465,
+            "peakMiB": 5263,
+            "swapUsedMiB": 1916.38,
+            "freePct": 13
+          },
+          "log": [
+            "6.10.095.913 I srv  get_availabl: updating prompt cache",
+            "6.10.375.712 I srv        update:  - cache state: 1 prompts, 1086.612 MiB (limits: 4096.000 MiB, 40960 tokens, 40960 est)",
+            "6.10.375.717 I srv  get_availabl: prompt cache update took 279.80 ms",
+            "6.10.375.754 I slot process_sing: id  1 | task -1 | saving idle slot to prompt cache",
+            "6.10.646.923 I slot   operator(): id  0 | task 19 | restored context checkpoint (pos_min = 9683, pos_max = 9683, n_tokens = 9684, n_past = 9684, size = 149.626 MiB)"
+          ]
+        },
+        {
+          "turn": 5,
+          "who": "A",
+          "first": false,
+          "wallMs": 9733,
+          "promptMs": 9423,
+          "promptN": 516,
+          "cacheN": 9684,
+          "promptPerS": 54.8,
+          "genN": 1,
+          "genPerS": 0,
+          "totalMs": 9733,
+          "memory": {
+            "footprintMiB": 4466,
+            "peakMiB": 5263,
+            "swapUsedMiB": 1950.31,
+            "freePct": 13
+          },
+          "log": [
+            "6.20.586.195 I srv  get_availabl: updating prompt cache",
+            "6.20.891.923 I srv        update:  - cache state: 1 prompts, 1086.612 MiB (limits: 4096.000 MiB, 40960 tokens, 40960 est)",
+            "6.20.891.930 I srv  get_availabl: prompt cache update took 305.73 ms",
+            "6.20.892.019 I slot process_sing: id  1 | task -1 | saving idle slot to prompt cache",
+            "6.20.902.022 I slot   operator(): id  0 | task 22 | restored context checkpoint (pos_min = 9683, pos_max = 9683, n_tokens = 9684, n_past = 9684, size = 149.626 MiB)"
+          ]
+        }
+      ],
+      "warm": [],
+      "memoryStart": {
+        "footprintMiB": 3021,
+        "peakMiB": 3021,
+        "swapUsedMiB": 1586.75,
+        "freePct": 17
+      },
+      "median": {
+        "totalMs": 10429,
+        "promptMs": 10131
+      }
+    },
+    {
+      "mode": "cache-ram-0",
+      "size": 10000,
+      "launchArgs": [
+        "-m",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "18080",
+        "--api-key-file",
+        "-c",
+        "40960",
+        "-np",
+        "2",
+        "-ngl",
+        "all",
+        "--no-ui",
+        "--slot-save-path",
+        "--cache-ram",
+        "0",
+        "--ctx-checkpoints",
+        "8",
+        "--checkpoint-min-step",
+        "256",
+        "--log-file",
+        "--kv-unified",
+        "--kv-unified-per-slot",
+        "32768",
+        "--alias",
+        "huihui-qwen3.8-27b-abliterated",
+        "--offline",
+        "-lv",
+        "4"
+      ],
+      "events": [
+        {
+          "turn": 1,
+          "who": "A",
+          "first": true,
+          "wallMs": 176861,
+          "promptMs": 176858,
+          "promptN": 10200,
+          "cacheN": 0,
+          "promptPerS": 57.7,
+          "genN": 1,
+          "genPerS": 0,
+          "totalMs": 176861,
+          "memory": {
+            "footprintMiB": 3363,
+            "peakMiB": 3363,
+            "swapUsedMiB": 1662.31,
+            "freePct": 19
+          },
+          "log": []
+        },
+        {
+          "turn": 2,
+          "who": "B",
+          "first": true,
+          "wallMs": 177116,
+          "promptMs": 177113,
+          "promptN": 10200,
+          "cacheN": 0,
+          "promptPerS": 57.6,
+          "genN": 1,
+          "genPerS": 0,
+          "totalMs": 177116,
+          "memory": {
+            "footprintMiB": 3387,
+            "peakMiB": 3405,
+            "swapUsedMiB": 1574.31,
+            "freePct": 18
+          },
+          "log": [
+            "2.58.756.748 I slot   operator(): id  0 | task 8 | forcing full prompt re-processing due to lack of cache data (likely due to SWA or hybrid/recurrent memory, see https://github.com/ggml-org/llama.cpp/pull/13194#issuecomm"
+          ]
+        },
+        {
+          "turn": 3,
+          "who": "A",
+          "first": false,
+          "wallMs": 176944,
+          "promptMs": 176941,
+          "promptN": 10200,
+          "cacheN": 0,
+          "promptPerS": 57.6,
+          "genN": 1,
+          "genPerS": 0,
+          "totalMs": 176944,
+          "memory": {
+            "footprintMiB": 3387,
+            "peakMiB": 3411,
+            "swapUsedMiB": 1454.31,
+            "freePct": 18
+          },
+          "log": [
+            "5.55.930.119 I slot   operator(): id  0 | task 16 | forcing full prompt re-processing due to lack of cache data (likely due to SWA or hybrid/recurrent memory, see https://github.com/ggml-org/llama.cpp/pull/13194#issuecom"
+          ]
+        },
+        {
+          "turn": 4,
+          "who": "B",
+          "first": false,
+          "wallMs": 177078,
+          "promptMs": 177075,
+          "promptN": 10200,
+          "cacheN": 0,
+          "promptPerS": 57.6,
+          "genN": 1,
+          "genPerS": 0,
+          "totalMs": 177078,
+          "memory": {
+            "footprintMiB": 3387,
+            "peakMiB": 3411,
+            "swapUsedMiB": 1454.31,
+            "freePct": 18
+          },
+          "log": [
+            "8.52.931.232 I slot   operator(): id  0 | task 24 | forcing full prompt re-processing due to lack of cache data (likely due to SWA or hybrid/recurrent memory, see https://github.com/ggml-org/llama.cpp/pull/13194#issuecom"
+          ]
+        },
+        {
+          "turn": 5,
+          "who": "A",
+          "first": false,
+          "wallMs": 177189,
+          "promptMs": 177186,
+          "promptN": 10200,
+          "cacheN": 0,
+          "promptPerS": 57.6,
+          "genN": 1,
+          "genPerS": 0,
+          "totalMs": 177189,
+          "memory": {
+            "footprintMiB": 3387,
+            "peakMiB": 3411,
+            "swapUsedMiB": 1398.19,
+            "freePct": 17
+          },
+          "log": [
+            "11.50.064.530 I slot   operator(): id  0 | task 32 | forcing full prompt re-processing due to lack of cache data (likely due to SWA or hybrid/recurrent memory, see https://github.com/ggml-org/llama.cpp/pull/13194#issueco"
+          ]
+        }
+      ],
+      "warm": [],
+      "memoryStart": {
+        "footprintMiB": 3019,
+        "peakMiB": 3019,
+        "swapUsedMiB": 1910.31,
+        "freePct": 19
+      },
+      "median": {
+        "totalMs": 177078,
+        "promptMs": 177075
+      }
+    },
+    {
+      "mode": "disk",
+      "size": 10000,
+      "launchArgs": [
+        "-m",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "18080",
+        "--api-key-file",
+        "-c",
+        "40960",
+        "-np",
+        "2",
+        "-ngl",
+        "all",
+        "--no-ui",
+        "--slot-save-path",
+        "--cache-ram",
+        "0",
+        "--ctx-checkpoints",
+        "8",
+        "--checkpoint-min-step",
+        "256",
+        "--log-file",
+        "--kv-unified",
+        "--kv-unified-per-slot",
+        "32768",
+        "--alias",
+        "huihui-qwen3.8-27b-abliterated",
+        "--offline",
+        "-lv",
+        "4"
+      ],
+      "events": [
+        {
+          "turn": 1,
+          "who": "A",
+          "first": false,
+          "restore": {
+            "wallMs": 432,
+            "restoreMs": 431.474,
+            "tokens": 10000,
+            "bytes": 1126323612
+          },
+          "wallMs": 4168,
+          "promptMs": 4161,
+          "promptN": 200,
+          "cacheN": 10000,
+          "promptPerS": 48.1,
+          "genN": 1,
+          "genPerS": 0,
+          "totalMs": 4600,
+          "memory": {
+            "footprintMiB": 3707,
+            "peakMiB": 3717,
+            "swapUsedMiB": 1390.19,
+            "freePct": 14
+          },
+          "log": []
+        },
+        {
+          "turn": 2,
+          "who": "B",
+          "first": false,
+          "restore": {
+            "wallMs": 390,
+            "restoreMs": 389.479,
+            "tokens": 10000,
+            "bytes": 1126323612
+          },
+          "wallMs": 4173,
+          "promptMs": 4171,
+          "promptN": 200,
+          "cacheN": 10000,
+          "promptPerS": 47.9,
+          "genN": 1,
+          "genPerS": 0,
+          "totalMs": 4563,
+          "memory": {
+            "footprintMiB": 3707,
+            "peakMiB": 3717,
+            "swapUsedMiB": 1390.19,
+            "freePct": 14
+          },
+          "log": []
+        },
+        {
+          "turn": 3,
+          "who": "A",
+          "first": false,
+          "restore": {
+            "wallMs": 352,
+            "restoreMs": 351.621,
+            "tokens": 10000,
+            "bytes": 1126323612
+          },
+          "wallMs": 4203,
+          "promptMs": 4201,
+          "promptN": 200,
+          "cacheN": 10000,
+          "promptPerS": 47.6,
+          "genN": 1,
+          "genPerS": 0,
+          "totalMs": 4555,
+          "memory": {
+            "footprintMiB": 3707,
+            "peakMiB": 3717,
+            "swapUsedMiB": 1390.19,
+            "freePct": 14
+          },
+          "log": []
+        },
+        {
+          "turn": 4,
+          "who": "B",
+          "first": false,
+          "restore": {
+            "wallMs": 374,
+            "restoreMs": 372.746,
+            "tokens": 10000,
+            "bytes": 1126323612
+          },
+          "wallMs": 4199,
+          "promptMs": 4197,
+          "promptN": 200,
+          "cacheN": 10000,
+          "promptPerS": 47.7,
+          "genN": 1,
+          "genPerS": 0,
+          "totalMs": 4573,
+          "memory": {
+            "footprintMiB": 3707,
+            "peakMiB": 3719,
+            "swapUsedMiB": 1390.19,
+            "freePct": 14
+          },
+          "log": []
+        }
+      ],
+      "warm": [
+        {
+          "who": "A",
+          "read": {
+            "wallMs": 173255,
+            "promptMs": 173252,
+            "promptN": 10000,
+            "cacheN": 0,
+            "promptPerS": 57.7,
+            "genN": 1,
+            "genPerS": 0
+          },
+          "saves": [
+            {
+              "wallMs": 446,
+              "saveMs": 443.392,
+              "tokens": 10000
+            },
+            {
+              "wallMs": 694,
+              "saveMs": 692.928,
+              "tokens": 10000
+            },
+            {
+              "wallMs": 517,
+              "saveMs": 516.005,
+              "tokens": 10000
+            }
+          ],
+          "fileBytes": 1126323612
+        },
+        {
+          "who": "B",
+          "read": {
+            "wallMs": 173551,
+            "promptMs": 173547,
+            "promptN": 10000,
+            "cacheN": 0,
+            "promptPerS": 57.6,
+            "genN": 1,
+            "genPerS": 0
+          },
+          "saves": [
+            {
+              "wallMs": 397,
+              "saveMs": 396.137,
+              "tokens": 10000
+            },
+            {
+              "wallMs": 596,
+              "saveMs": 575.157,
+              "tokens": 10000
+            },
+            {
+              "wallMs": 669,
+              "saveMs": 664.794,
+              "tokens": 10000
+            }
+          ],
+          "fileBytes": 1126323612
+        }
+      ],
+      "memoryStart": {
+        "footprintMiB": 3020,
+        "peakMiB": 3020,
+        "swapUsedMiB": 1398.19,
+        "freePct": 18
+      },
+      "savedAfterTurn": {
+        "wallMs": 4136,
+        "promptMs": 4134,
+        "promptN": 200,
+        "cacheN": 10000,
+        "promptPerS": 48.4,
+        "genN": 1,
+        "genPerS": 0
+      },
+      "median": {
+        "totalMs": 4568,
+        "promptMs": 4184,
+        "restoreMs": 382
+      }
+    },
+    {
+      "mode": "cache-ram-4096",
+      "size": 20000,
+      "launchArgs": [
+        "-m",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "18080",
+        "--api-key-file",
+        "-c",
+        "40960",
+        "-np",
+        "2",
+        "-ngl",
+        "all",
+        "--no-ui",
+        "--slot-save-path",
+        "--cache-ram",
+        "4096",
+        "--ctx-checkpoints",
+        "8",
+        "--checkpoint-min-step",
+        "256",
+        "--log-file",
+        "--kv-unified",
+        "--kv-unified-per-slot",
+        "32768",
+        "--alias",
+        "huihui-qwen3.8-27b-abliterated",
+        "--offline",
+        "-lv",
+        "4"
+      ],
+      "events": [
+        {
+          "turn": 1,
+          "who": "A",
+          "first": true,
+          "wallMs": 368029,
+          "promptMs": 368020,
+          "promptN": 20200,
+          "cacheN": 0,
+          "promptPerS": 54.9,
+          "genN": 1,
+          "genPerS": 0,
+          "totalMs": 368029,
+          "memory": {
+            "footprintMiB": 3390,
+            "peakMiB": 3390,
+            "swapUsedMiB": 1390.19,
+            "freePct": 17
+          },
+          "log": [
+            "0.01.823.560 I slot process_sing: id  1 | task -1 | saving idle slot to prompt cache"
+          ]
+        },
+        {
+          "turn": 2,
+          "who": "B",
+          "first": true,
+          "wallMs": 368795,
+          "promptMs": 368419,
+          "promptN": 20200,
+          "cacheN": 0,
+          "promptPerS": 54.8,
+          "genN": 1,
+          "genPerS": 0,
+          "totalMs": 368795,
+          "memory": {
+            "footprintMiB": 5128,
+            "peakMiB": 5128,
+            "swapUsedMiB": 2180.56,
+            "freePct": 9
+          },
+          "log": [
+            "6.09.903.521 I srv  get_availabl: updating prompt cache",
+            "6.10.238.883 I srv        update:  - cache state: 1 prompts, 1711.841 MiB (limits: 4096.000 MiB, 40960 tokens, 48333 est)",
+            "6.10.239.164 I srv  get_availabl: prompt cache update took 335.64 ms",
+            "6.10.240.128 I slot process_sing: id  1 | task -1 | saving idle slot to prompt cache",
+            "6.10.241.186 I slot   operator(): id  0 | task 13 | forcing full prompt re-processing due to lack of cache data (likely due to SWA or hybrid/recurrent memory, see https://github.com/ggml-org/llama.cpp/pull/13194#issuecom"
+          ]
+        },
+        {
+          "turn": 3,
+          "who": "A",
+          "first": false,
+          "wallMs": 19072,
+          "promptMs": 12186,
+          "promptN": 516,
+          "cacheN": 19684,
+          "promptPerS": 42.3,
+          "genN": 1,
+          "genPerS": 0,
+          "totalMs": 19072,
+          "memory": {
+            "footprintMiB": 5114,
+            "peakMiB": 6542,
+            "swapUsedMiB": 3470.62,
+            "freePct": 17
+          },
+          "log": [
+            "12.18.825.502 I srv  get_availabl: updating prompt cache",
+            "12.25.692.575 I srv        update:  - cache state: 1 prompts, 1711.841 MiB (limits: 4096.000 MiB, 40960 tokens, 48333 est)",
+            "12.25.692.586 I srv  get_availabl: prompt cache update took 6867.08 ms",
+            "12.25.698.679 I slot process_sing: id  1 | task -1 | saving idle slot to prompt cache",
+            "12.26.919.735 I slot   operator(): id  0 | task 26 | restored context checkpoint (pos_min = 19683, pos_max = 19683, n_tokens = 19684, n_past = 19684, size = 149.626 MiB)"
+          ]
+        },
+        {
+          "turn": 4,
+          "who": "B",
+          "first": false,
+          "wallMs": 18500,
+          "promptMs": 11129,
+          "promptN": 516,
+          "cacheN": 19684,
+          "promptPerS": 46.4,
+          "genN": 1,
+          "genPerS": 0,
+          "totalMs": 18500,
+          "memory": {
+            "footprintMiB": 5116,
+            "peakMiB": 6542,
+            "swapUsedMiB": 3207.56,
+            "freePct": 16
+          },
+          "log": [
+            "12.38.014.517 I srv  get_availabl: updating prompt cache",
+            "12.45.368.837 I srv        update:  - cache state: 1 prompts, 1711.841 MiB (limits: 4096.000 MiB, 40960 tokens, 48333 est)",
+            "12.45.368.845 I srv  get_availabl: prompt cache update took 7354.33 ms",
+            "12.45.371.937 I slot process_sing: id  1 | task -1 | saving idle slot to prompt cache",
+            "12.46.046.432 I slot   operator(): id  0 | task 29 | restored context checkpoint (pos_min = 19683, pos_max = 19683, n_tokens = 19684, n_past = 19684, size = 149.626 MiB)"
+          ]
+        },
+        {
+          "turn": 5,
+          "who": "A",
+          "first": false,
+          "wallMs": 17085,
+          "promptMs": 11113,
+          "promptN": 516,
+          "cacheN": 19684,
+          "promptPerS": 46.4,
+          "genN": 1,
+          "genPerS": 0,
+          "totalMs": 17085,
+          "memory": {
+            "footprintMiB": 5112,
+            "peakMiB": 6542,
+            "swapUsedMiB": 3156.5,
+            "freePct": 16
+          },
+          "log": [
+            "12.56.585.491 I srv  get_availabl: updating prompt cache",
+            "13.02.544.842 I srv        update:  - cache state: 1 prompts, 1711.841 MiB (limits: 4096.000 MiB, 40960 tokens, 48333 est)",
+            "13.02.544.851 I srv  get_availabl: prompt cache update took 5959.36 ms",
+            "13.02.544.936 I slot process_sing: id  1 | task -1 | saving idle slot to prompt cache",
+            "13.02.974.289 I slot   operator(): id  0 | task 32 | restored context checkpoint (pos_min = 19683, pos_max = 19683, n_tokens = 19684, n_past = 19684, size = 149.626 MiB)"
+          ]
+        }
+      ],
+      "warm": [],
+      "memoryStart": {
+        "footprintMiB": 3026,
+        "peakMiB": 3026,
+        "swapUsedMiB": 1390.19,
+        "freePct": 16
+      },
+      "median": {
+        "totalMs": 18500,
+        "promptMs": 11129
+      }
+    },
+    {
+      "mode": "cache-ram-0",
+      "size": 20000,
+      "launchArgs": [
+        "-m",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "18080",
+        "--api-key-file",
+        "-c",
+        "40960",
+        "-np",
+        "2",
+        "-ngl",
+        "all",
+        "--no-ui",
+        "--slot-save-path",
+        "--cache-ram",
+        "0",
+        "--ctx-checkpoints",
+        "8",
+        "--checkpoint-min-step",
+        "256",
+        "--log-file",
+        "--kv-unified",
+        "--kv-unified-per-slot",
+        "32768",
+        "--alias",
+        "huihui-qwen3.8-27b-abliterated",
+        "--offline",
+        "-lv",
+        "4"
+      ],
+      "events": [
+        {
+          "turn": 1,
+          "who": "A",
+          "first": true,
+          "wallMs": 366681,
+          "promptMs": 366676,
+          "promptN": 20200,
+          "cacheN": 0,
+          "promptPerS": 55.1,
+          "genN": 1,
+          "genPerS": 0,
+          "totalMs": 366681,
+          "memory": {
+            "footprintMiB": 3386,
+            "peakMiB": 3393,
+            "swapUsedMiB": 1558.19,
+            "freePct": 19
+          },
+          "log": []
+        },
+        {
+          "turn": 2,
+          "who": "B",
+          "first": true,
+          "wallMs": 365639,
+          "promptMs": 365601,
+          "promptN": 20200,
+          "cacheN": 0,
+          "promptPerS": 55.3,
+          "genN": 1,
+          "genPerS": 0,
+          "totalMs": 365639,
+          "memory": {
+            "footprintMiB": 3409,
+            "peakMiB": 3433,
+            "swapUsedMiB": 1234.19,
+            "freePct": 14
+          },
+          "log": [
+            "6.08.590.175 I slot   operator(): id  0 | task 13 | forcing full prompt re-processing due to lack of cache data (likely due to SWA or hybrid/recurrent memory, see https://github.com/ggml-org/llama.cpp/pull/13194#issuecom"
+          ]
+        },
+        {
+          "turn": 3,
+          "who": "A",
+          "first": false,
+          "wallMs": 368310,
+          "promptMs": 368302,
+          "promptN": 20200,
+          "cacheN": 0,
+          "promptPerS": 54.8,
+          "genN": 1,
+          "genPerS": 0,
+          "totalMs": 368310,
+          "memory": {
+            "footprintMiB": 3409,
+            "peakMiB": 3433,
+            "swapUsedMiB": 1218.19,
+            "freePct": 17
+          },
+          "log": [
+            "12.14.333.985 I slot   operator(): id  0 | task 26 | forcing full prompt re-processing due to lack of cache data (likely due to SWA or hybrid/recurrent memory, see https://github.com/ggml-org/llama.cpp/pull/13194#issueco"
+          ]
+        },
+        {
+          "turn": 4,
+          "who": "B",
+          "first": false,
+          "wallMs": 368411,
+          "promptMs": 368362,
+          "promptN": 20200,
+          "cacheN": 0,
+          "promptPerS": 54.8,
+          "genN": 1,
+          "genPerS": 0,
+          "totalMs": 368411,
+          "memory": {
+            "footprintMiB": 3400,
+            "peakMiB": 3433,
+            "swapUsedMiB": 1221.06,
+            "freePct": 13
+          },
+          "log": [
+            "18.22.704.546 I slot   operator(): id  0 | task 39 | forcing full prompt re-processing due to lack of cache data (likely due to SWA or hybrid/recurrent memory, see https://github.com/ggml-org/llama.cpp/pull/13194#issueco"
+          ]
+        },
+        {
+          "turn": 5,
+          "who": "A",
+          "first": false,
+          "wallMs": 368636,
+          "promptMs": 368602,
+          "promptN": 20200,
+          "cacheN": 0,
+          "promptPerS": 54.8,
+          "genN": 1,
+          "genPerS": 0,
+          "totalMs": 368636,
+          "memory": {
+            "footprintMiB": 3401,
+            "peakMiB": 3433,
+            "swapUsedMiB": 1205.06,
+            "freePct": 14
+          },
+          "log": [
+            "24.31.207.433 I slot   operator(): id  0 | task 52 | forcing full prompt re-processing due to lack of cache data (likely due to SWA or hybrid/recurrent memory, see https://github.com/ggml-org/llama.cpp/pull/13194#issueco"
+          ]
+        }
+      ],
+      "warm": [],
+      "memoryStart": {
+        "footprintMiB": 3022,
+        "peakMiB": 3022,
+        "swapUsedMiB": 1774.25,
+        "freePct": 19
+      },
+      "median": {
+        "totalMs": 368411,
+        "promptMs": 368362
+      }
+    },
+    {
+      "mode": "disk",
+      "size": 20000,
+      "launchArgs": [
+        "-m",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "18080",
+        "--api-key-file",
+        "-c",
+        "40960",
+        "-np",
+        "2",
+        "-ngl",
+        "all",
+        "--no-ui",
+        "--slot-save-path",
+        "--cache-ram",
+        "0",
+        "--ctx-checkpoints",
+        "8",
+        "--checkpoint-min-step",
+        "256",
+        "--log-file",
+        "--kv-unified",
+        "--kv-unified-per-slot",
+        "32768",
+        "--alias",
+        "huihui-qwen3.8-27b-abliterated",
+        "--offline",
+        "-lv",
+        "4"
+      ],
+      "events": [
+        {
+          "turn": 1,
+          "who": "A",
+          "first": false,
+          "restore": {
+            "wallMs": 676,
+            "restoreMs": 675.67,
+            "tokens": 20000,
+            "bytes": 1781963612
+          },
+          "wallMs": 4481,
+          "promptMs": 4475,
+          "promptN": 200,
+          "cacheN": 20000,
+          "promptPerS": 44.7,
+          "genN": 1,
+          "genPerS": 0,
+          "totalMs": 5157,
+          "memory": {
+            "footprintMiB": 3738,
+            "peakMiB": 3744,
+            "swapUsedMiB": 1181.06,
+            "freePct": 9
+          },
+          "log": []
+        },
+        {
+          "turn": 2,
+          "who": "B",
+          "first": false,
+          "restore": {
+            "wallMs": 628,
+            "restoreMs": 624.413,
+            "tokens": 20000,
+            "bytes": 1781963612
+          },
+          "wallMs": 4519,
+          "promptMs": 4511,
+          "promptN": 200,
+          "cacheN": 20000,
+          "promptPerS": 44.3,
+          "genN": 1,
+          "genPerS": 0,
+          "totalMs": 5147,
+          "memory": {
+            "footprintMiB": 3738,
+            "peakMiB": 3744,
+            "swapUsedMiB": 1181.06,
+            "freePct": 10
+          },
+          "log": []
+        },
+        {
+          "turn": 3,
+          "who": "A",
+          "first": false,
+          "restore": {
+            "wallMs": 646,
+            "restoreMs": 645.501,
+            "tokens": 20000,
+            "bytes": 1781963612
+          },
+          "wallMs": 4550,
+          "promptMs": 4544,
+          "promptN": 200,
+          "cacheN": 20000,
+          "promptPerS": 44,
+          "genN": 1,
+          "genPerS": 0,
+          "totalMs": 5196,
+          "memory": {
+            "footprintMiB": 3739,
+            "peakMiB": 3744,
+            "swapUsedMiB": 1181.06,
+            "freePct": 8
+          },
+          "log": []
+        },
+        {
+          "turn": 4,
+          "who": "B",
+          "first": false,
+          "restore": {
+            "wallMs": 605,
+            "restoreMs": 601.93,
+            "tokens": 20000,
+            "bytes": 1781963612
+          },
+          "wallMs": 4554,
+          "promptMs": 4546,
+          "promptN": 200,
+          "cacheN": 20000,
+          "promptPerS": 44,
+          "genN": 1,
+          "genPerS": 0,
+          "totalMs": 5159,
+          "memory": {
+            "footprintMiB": 3739,
+            "peakMiB": 3744,
+            "swapUsedMiB": 1181.06,
+            "freePct": 10
+          },
+          "log": []
+        }
+      ],
+      "warm": [
+        {
+          "who": "A",
+          "read": {
+            "wallMs": 363899,
+            "promptMs": 363892,
+            "promptN": 20000,
+            "cacheN": 0,
+            "promptPerS": 55,
+            "genN": 1,
+            "genPerS": 0
+          },
+          "saves": [
+            {
+              "wallMs": 983,
+              "saveMs": 979.531,
+              "tokens": 20000
+            },
+            {
+              "wallMs": 990,
+              "saveMs": 987.492,
+              "tokens": 20000
+            },
+            {
+              "wallMs": 1041,
+              "saveMs": 1038.954,
+              "tokens": 20000
+            }
+          ],
+          "fileBytes": 1781963612
+        },
+        {
+          "who": "B",
+          "read": {
+            "wallMs": 363893,
+            "promptMs": 363879,
+            "promptN": 20000,
+            "cacheN": 0,
+            "promptPerS": 55,
+            "genN": 1,
+            "genPerS": 0
+          },
+          "saves": [
+            {
+              "wallMs": 1088,
+              "saveMs": 1083.701,
+              "tokens": 20000
+            },
+            {
+              "wallMs": 1260,
+              "saveMs": 1258.648,
+              "tokens": 20000
+            },
+            {
+              "wallMs": 1200,
+              "saveMs": 1198.188,
+              "tokens": 20000
+            }
+          ],
+          "fileBytes": 1781963612
+        }
+      ],
+      "memoryStart": {
+        "footprintMiB": 3023,
+        "peakMiB": 3023,
+        "swapUsedMiB": 1197.06,
+        "freePct": 15
+      },
+      "savedAfterTurn": {
+        "wallMs": 4488,
+        "promptMs": 4483,
+        "promptN": 200,
+        "cacheN": 20000,
+        "promptPerS": 44.6,
+        "genN": 1,
+        "genPerS": 0
+      },
+      "median": {
+        "totalMs": 5158,
+        "promptMs": 4527.5,
+        "restoreMs": 637
+      }
+    }
+  ]
+}
