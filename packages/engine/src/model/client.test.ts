@@ -484,12 +484,16 @@ describe("failures", () => {
   test("a slow caller does not count as an idle server", async () => {
     const { client } = await setup(
       { script: [text("abc", { pacing: { chunkSize: 1 } })] },
-      { idleTimeoutMs: 60 },
+      // Long enough for the server to answer on a busy machine.
+      { idleTimeoutMs: 1_000 },
     );
     let content = "";
+    let slow = true;
     for await (const event of client.stream(request())) {
       if (event.type === "text_delta") content += event.text;
-      await new Promise((r) => setTimeout(r, 100));
+      // Once, and for longer than the server may be idle.
+      if (slow) await new Promise((r) => setTimeout(r, 1_300));
+      slow = false;
     }
     expect(content).toBe("abc");
   });
