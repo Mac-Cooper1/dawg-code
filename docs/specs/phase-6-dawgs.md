@@ -1039,6 +1039,15 @@ Left:
 - Each stop adds a few short events to the session's log (its place in line, a message with no text), and never text. The tokens of a stopped reply are in no total, which the token budget of milestone 12 has to decide about (it counts them for nothing).
 - A terminal or an editor over ACP cannot take back text it has printed. If one ever shows a background session as it works, it will show a stopped reply and then the whole one.
 
+#### Milestone 11: slots and parked caches
+
+Not built yet. These numbers are for its design, from a Mac mini (M4, 16 GB, Qwen3.8 27B at 2 bits; `docs/measurements/mac-mini`). It is not the reference Mac: the times are that machine's, and only the order between them carries over.
+
+- **A change of speaker on one slot**, with a prefix of 5k to 20k tokens and 200 new ones, took about 4–5 s from a slot saved to disk, 9–18 s from the RAM cache, and 88–368 s from nothing. So a saved prefix is worth building. The restores were probably read from macOS's file cache; one long after the save will be slower.
+- **A slot reading a prompt nearly stops the others.** Generation beside it fell from 8.1 tokens a second to 0.03, with pauses of up to 39 s. A slot of its own keeps a background run's cache, but does not keep it out of the person's way while it reads: that still needs the preemption of milestone 10. With both generating, each got about 5.2.
+- **A slot costs more than its tokens.** On Qwen3.8 27B each has 150 MiB of state and up to 8 checkpoints of 150 MiB. The memory rule counts neither yet; that is being corrected in a change of its own, before background slots are sized by it.
+- **Slots keep their own caches** since the same day: every launch with more than one slot passes `--no-cache-idle-slots`. When the slots together need more than the shared cache holds, the server clears an idle one, so the cache must be sized for all their windows.
+
 #### Milestone 12: runs
 
 Built 2026-12-15. Engine `dawgs/runner.ts` (`DawgRunner`, `engine.runner`), `inbox.ts`, `activity.ts`, `budgets.ts`, `unattended.ts`, `run-handlers.ts`; protocol `dawg-runs.ts` (`dawg.send`, `dawg.runs`, `dawg.stop`, `dawg.run.updated`) and `dawg-budgets.ts` (`DawgSettings.pauseAll` and `.budgets`, `dawg.update`'s and `dawg.get`'s `budgets`); `dawg dawgs send`; the app's engine host starts the runner.

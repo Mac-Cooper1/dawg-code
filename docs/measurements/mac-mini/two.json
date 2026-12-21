@@ -1,0 +1,47 @@
+{
+  "started": "2026-12-18T05:08:38.645Z",
+  "window": 32768,
+  "cacheSettings": {
+    "cacheRamMiB": 4096,
+    "ctxCheckpoints": 8,
+    "checkpointMinStep": 256
+  },
+  "readTokens": 16000,
+  "runs": [
+    {
+      "genAlone": 8.13,
+      "readAlone": 56,
+      "genWhileReading": 0.03,
+      "readWhileGenerating": 55.4,
+      "longestPauseMs": 38670,
+      "tokensDuringRead": 11,
+      "bothGenerating": [5.17, 5.17]
+    },
+    {
+      "genAlone": 8.14,
+      "readAlone": 56.2,
+      "genWhileReading": 0.03,
+      "readWhileGenerating": 55.5,
+      "longestPauseMs": 38688,
+      "tokensDuringRead": 11,
+      "bothGenerating": [5.14, 5.14]
+    },
+    {
+      "genAlone": 8.14,
+      "readAlone": 56,
+      "genWhileReading": 0.03,
+      "readWhileGenerating": 55.4,
+      "longestPauseMs": 38682,
+      "tokensDuringRead": 11,
+      "bothGenerating": [5.15, 5.15]
+    }
+  ],
+  "median": {
+    "genAlone": 8.14,
+    "readAlone": 56,
+    "genWhileReading": 0.03,
+    "readWhileGenerating": 55.4,
+    "longestPauseMs": 38682,
+    "bothGenerating": [5.15, 5.15]
+  }
+}

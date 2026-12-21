@@ -48,6 +48,7 @@ describe("buildLaunchArgs", () => {
       "4096",
       "--log-file",
       "/home/u/.dawg/logs/llama-server.log",
+      "--no-cache-idle-slots",
       "--offline",
     ]);
   });
@@ -96,6 +97,7 @@ describe("buildLaunchArgs", () => {
       "--kv-unified",
       "--kv-unified-per-slot",
       "65536",
+      "--no-cache-idle-slots",
       "--sleep-idle-seconds",
       "900",
       "--timeout",
@@ -105,6 +107,14 @@ describe("buildLaunchArgs", () => {
       "--chat-template-file",
       "/t.jinja",
     ]);
+  });
+
+  test("idle slots keep their cache wherever there is more than one slot", () => {
+    for (const slots of [2, 3]) {
+      expect(buildLaunchArgs({ ...base, slots })).toContain("--no-cache-idle-slots");
+    }
+    // One slot has no other to lose its cache to.
+    expect(buildLaunchArgs({ ...base, slots: 1 })).not.toContain("--no-cache-idle-slots");
   });
 
   test("idle unload is off unless configured", () => {
