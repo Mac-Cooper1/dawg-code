@@ -24,9 +24,11 @@ import {
   type MethodName,
   type MethodParams,
   type MethodResult,
+  onlyThePersonCard,
   PermissionModeSchema,
   type PermissionResponse,
   type PlanResponse,
+  personOnlyRefusal,
   type QuestionAnswer,
   type QuestionResponse,
   type SessionEvent,
@@ -179,6 +181,8 @@ class DawgQuery implements Query {
   // The session, as its events tell it.
   #sessionId: string | null = null;
   #projectDir = "";
+  /** Phase 6: the session is a chat with a dawg, whose rules and mode are the person's to change. */
+  #dawgChat = false;
   #early: SessionEvent[] = [];
   #commands: CommandInfo[] = [];
   #status: SessionStatus = "idle";
@@ -923,6 +927,7 @@ class DawgQuery implements Query {
   /** Takes a session as the one this query follows. */
   #adopt(snapshot: SessionSnapshot): void {
     this.#sessionId = snapshot.session.id;
+    this.#dawgChat = snapshot.session.dawg !== undefined;
     this.#projectDir = snapshot.session.projectDir;
     this.#commands = snapshot.commands;
     this.#status = snapshot.session.status;
@@ -1593,16 +1598,27 @@ class DawgQuery implements Query {
 
   async #askPermission(ask: EventPayload<"permission.requested">): Promise<void> {
     const { request, sessionId } = ask;
-    // Phase 6, milestone 9: a dawg's proposal is the person's alone. No callback answers it, and
-    // nothing here does: it waits for a client that can show it, as where nobody can answer.
-    if (request.dawg !== undefined || request.dawgEdit !== undefined) {
-      this.#log(
-        "A dawg suggests something only the person can answer, in dawg-code. It waits for them.",
+    // Phase 6: a card only the person answers (a dawg's proposal, milestone 9; a first handoff,
+    // milestone 6; a coding session's Workflow step to a dawg, milestone 14). No callback is asked,
+    // and no other client can reach this engine: refused at once, saying where they can answer it,
+    // and the turn goes on. So is one raised after its turn ended, by a workflow still at work.
+    if (onlyThePersonCard(request)) {
+      const message = personOnlyRefusal(request);
+      this.#log(`${request.title} It was refused without asking: ${message}`);
+      await this.#answer(new AbortController(), () =>
+        this.#request("permission.respond", {
+          sessionId,
+          requestId: request.requestId,
+          response: { behavior: "deny", message, unasked: true },
+        }),
       );
       return;
     }
     const controller = this.#track(request.requestId, ask.turnId);
-    const suggestions = suggestionsFrom(request.suggestions);
+    // Phase 6: only the person changes a dawg's rules, grants or mode. In its chat, or for an ask
+    // from a teammate's run, a callback allows the call once, whatever it would save.
+    const once = this.#dawgChat || request.askedBy !== undefined;
+    const suggestions = once ? [] : suggestionsFrom(request.suggestions);
     const result = await this.#callback(
       request.toolName,
       request.input,
@@ -1616,7 +1632,11 @@ class DawgQuery implements Query {
       controller,
     );
     this.#asks.delete(request.requestId);
-    const answer = permissionAnswer(result, this.#options.allowDangerouslySkipPermissions === true);
+    const answer = permissionAnswer(
+      result,
+      this.#options.allowDangerouslySkipPermissions === true,
+      once,
+    );
     if (answer.note !== null) this.#log(answer.note);
     await this.#answer(controller, async () => {
       const client = (this.#engine as EngineProcess).client;
@@ -1681,10 +1701,13 @@ class DawgQuery implements Query {
     } else if (result.behavior === "deny") {
       response = { decision: "reject", ...(result.message ? { message: result.message } : {}) };
     } else {
-      const mode = permissionAnswer(
+      // Phase 6: an approval naming a mode would set the dawg's for every chat: it only ends the plan.
+      const { mode, note } = permissionAnswer(
         result,
         this.#options.allowDangerouslySkipPermissions === true,
-      ).mode;
+        this.#dawgChat || ask.askedBy !== undefined,
+      );
+      if (note !== null) this.#log(note);
       response = { decision: "approve", ...(mode === null ? {} : { mode }) };
     }
     await this.#answer(controller, () =>
@@ -2187,6 +2210,8 @@ function suggestionsFrom(rules: string[]): PermissionUpdate[] {
 function permissionAnswer(
   result: PermissionResult | { failed: string },
   allowBypass: boolean,
+  /** Phase 6: a dawg's: nothing the answer would save or change is taken. */
+  once: boolean,
 ): {
   response: PermissionResponse;
   mode: PermissionMode | null;
@@ -2248,6 +2273,12 @@ function permissionAnswer(
         mode = update.mode;
       }
     }
+  }
+  if (once && ((keep && rules.length > 0) || mode !== null || note !== null)) {
+    note =
+      "A permission answer for a dawg allows that call once: only the person changes a dawg's rules or mode, so nothing was saved.";
+    keep = false;
+    mode = null;
   }
   const response: PermissionResponse =
     keep && rules.length > 0

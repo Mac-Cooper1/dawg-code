@@ -116,6 +116,11 @@ export interface OpenChildInput {
     effort?: string | null;
   } | null;
   role: SubagentRole;
+  /**
+   * Added (Phase 6, milestone 14, second look): its priority, the one of the turn that started it;
+   * absent for the parent's.
+   */
+  priority?: RequestPriority;
 }
 
 /** What the parent session lends its subagents. Implemented by the session runtime. */
@@ -175,6 +180,12 @@ export interface AgentHost {
   readonly work?: SessionWork;
   /** Phase 6, milestone 10: the session's priority, which its agents have too. */
   readonly priority?: RequestPriority;
+  /**
+   * Added (Phase 6, milestone 14, second look): the priority of what a turn started, where it is
+   * not the session's: a dawg's turn that a report woke is background work, and so is all it
+   * starts, a workflow's steps included, after the turn ends. Absent: `priority`.
+   */
+  priorityOf?(turnId: string | null): RequestPriority;
   /** Whether project code from this file may take effect (the trust store). */
   allows(source: CompatSource): Promise<boolean>;
   /**
@@ -197,6 +208,11 @@ export interface AgentHost {
    * folders git must not run in outside its sandbox), or null. Absent: they may.
    */
   worktreesOff?(): string | null;
+  /**
+   * Added (Phase 6, milestone 14): a workflow's step handed to a dawg (`agent()`'s `dawg`): a run
+   * of the dawg's own, which the workflow waits for (../dawgs/handoffs.ts). Absent: none can be.
+   */
+  dawgStep?(request: WorkflowAgentRequest): Promise<AgentOutcome>;
   /**
    * Added (sandbox review, 2026-12-17): set while the session's commands are sandboxed, so that git
    * makes and removes its agents' worktrees in a sandbox too (./worktree.ts); `mayLeave`, whether
@@ -489,8 +505,10 @@ export class SubagentManager {
     // A main conversation holds a seat while its turn runs (./seats.ts).
     const seats = seatsFor(host.scheduler());
     this.#stopEvents = host.subscribe((event) => {
-      if (event.event === "turn.started") seats?.setActive(host.sessionId, true, host.priority);
-      if (event.event === "turn.finished") seats?.setActive(host.sessionId, false, host.priority);
+      if (event.event !== "turn.started" && event.event !== "turn.finished") return;
+      const turnId = typeof event.payload.turnId === "string" ? event.payload.turnId : null;
+      const priority = host.priorityOf?.(turnId) ?? host.priority;
+      seats?.setActive(host.sessionId, event.event === "turn.started", priority);
     });
     // Round 7: the session's workflows start their agents here (../workflows).
     this.workflows.bind(
@@ -705,6 +723,7 @@ export class SubagentManager {
           ...(effort === null ? {} : { effort }),
         },
         role: this.#role(agent),
+        ...this.#priorityOf(agent),
       });
     } catch (error) {
       this.#agents.delete(agentId);
@@ -1027,6 +1046,7 @@ export class SubagentManager {
         cwd: agent.cwd,
         create: null,
         role: this.#role(agent),
+        ...this.#priorityOf(agent),
       });
     } catch (error) {
       return `Could not reopen ${agent.info.agentId}: ${error instanceof Error ? error.message : String(error)}`;
@@ -1191,6 +1211,7 @@ export class SubagentManager {
           onStop: async () => null,
           ...(task.waits === undefined ? {} : { waits: task.waits }),
         },
+        ...this.#priorityOf(agent),
       });
     } catch (error) {
       this.#agents.delete(agentId);
@@ -1226,6 +1247,16 @@ export class SubagentManager {
       return { kind: "refused", message: "The session is closing." };
     }
     if (request.signal.aborted) return { kind: "stopped" };
+    // Phase 6, milestone 14: a step handed to a dawg is a run of the dawg's, not a subagent.
+    if (request.dawg !== null) {
+      return (
+        host.dawgStep?.(request) ??
+        Promise.resolve({
+          kind: "refused" as const,
+          message: "No dawg can be handed a step of a workflow here.",
+        })
+      );
+    }
     const type = request.agentType ?? GENERAL_PURPOSE;
     if (type === FORK_TYPE) {
       return {
@@ -1329,6 +1360,7 @@ export class SubagentManager {
           ...(effort === null ? {} : { effort }),
         },
         role: this.#role(agent),
+        ...this.#priorityOf(agent),
       });
     } catch (error) {
       this.#agents.delete(agentId);
@@ -1541,6 +1573,16 @@ export class SubagentManager {
     }
   }
 
+  /**
+   * Phase 6, milestone 14 (second look): an agent's priority is that of the turn that started it,
+   * a workflow's step that of the turn that started the workflow (`info.turnId`).
+   */
+  #priorityOf(agent: Agent): { priority?: RequestPriority } {
+    const host = this.#requireHost();
+    const priority = host.priorityOf?.(agent.info.turnId) ?? host.priority;
+    return priority === undefined ? {} : { priority };
+  }
+
   #launch(agent: Agent, prompt: string, outer: AbortSignal | null): Task {
     const controller = new AbortController();
     const forward = () => controller.abort();
@@ -1575,7 +1617,7 @@ export class SubagentManager {
             signal,
             onQueue: (position) =>
               this.#update(agent, { status: "queued", queuePosition: position }),
-            ...(host.priority === undefined ? {} : { priority: host.priority }),
+            ...this.#priorityOf(agent),
           });
         } finally {
           waited?.();

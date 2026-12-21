@@ -38,6 +38,8 @@ export interface TranscriptProps {
    * chat. Resolves with the engine's words when it refused. Undo is hidden when absent.
    */
   onUndoMemory?(dawgId: string, changeId: string, undone: boolean): Promise<string | null>;
+  /** Phase 6, milestone 14: opens a dawg on the Dawgs side, from what was sent to it. */
+  onOpenDawg?(dawgId: string): void;
   /**
    * For a forked session (a rewind's, or a plain fork): where it came from, for the marker where
    * its own conversation starts. Null or absent for any other session.

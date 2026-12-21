@@ -18,6 +18,9 @@
  *   its own report read before the person sees it;
  * - milestone 17: `<id>/clones.json`, where its copies of the person's repositories came from, which
  *   names the repository a branch is brought into.
+ * - milestone 14 (second look): `chains/` and what is in it, the records of chains of handoffs with
+ *   work in an inbox, which hold how many handoffs a chain has left and which dawgs it has handed
+ *   work: a dawg must not give its chain more.
  *
  * Names are compared as a disk that ignores case compares them, so `DAWG.JSON` is `dawg.json`.
  *
@@ -68,6 +71,8 @@ const GROUPS = "groups";
 const CHANGES = folded("memory-changes");
 /** Milestone 12: the messages waiting to become a dawg's runs. */
 const INBOX = folded("inbox");
+/** Milestone 14 (second look): the records of chains of handoffs. */
+const CHAINS = folded("chains");
 
 /**
  * A name as such a disk folds it. Upper case first: some letters have one upper case between them
@@ -131,6 +136,7 @@ export class DawgPaths {
       const [first, second, third, ...deeper] = rest;
       // The folder itself, and whatever is right inside it: a dawg's folder, the group chats'.
       if (first === undefined || second === undefined) return true;
+      if (first === CHAINS) return third === undefined;
       if (second === CHANGES || second === INBOX) return deeper.length === 0;
       if (first !== GROUPS) return third === undefined && FILES.has(second);
       return third === undefined || (deeper.length === 0 && FILES.has(third));
@@ -178,6 +184,8 @@ export class DawgPaths {
         [...f, ANY, CHANGES, ANY],
         [...f, ANY, INBOX],
         [...f, ANY, INBOX, ANY],
+        // Milestone 14 (third look): the chains' records, through a glob too.
+        [...f, CHAINS, ANY],
       ];
       if (reach === "root") places.push(f.slice(0, -1));
       if (reach === "above") for (let k = 0; k < f.length; k += 1) places.push(f.slice(0, k));

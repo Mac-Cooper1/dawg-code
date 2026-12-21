@@ -38,6 +38,7 @@ import {
 import {
   type CompatSource,
   type ContentPart,
+  type DawgLabel,
   type DawgRun,
   type ElicitationContent,
   type ElicitationField,
@@ -812,8 +813,14 @@ export class SessionHooks {
      * person's typing.
      */
     group?: TurnGroup;
+    /**
+     * Added (Phase 6, milestone 14): a turn the report of a teammate's run woke, in the session
+     * that handed it the work without waiting. Its prompt is dawg-code's words, and hooks are told
+     * so (`dawg_wake`): never the person's.
+     */
+    wake?: DawgLabel;
   }): Promise<PromptVerdict> {
-    const { run, group } = prompt;
+    const { run, group, wake } = prompt;
     const from = run?.from ?? null;
     const ran = await this.#run("UserPromptSubmit", {
       matchValue: null,
@@ -828,6 +835,9 @@ export class SessionHooks {
               },
             }),
         ...(group === undefined ? {} : { dawg_group: { name: group.name } }),
+        ...(wake === undefined
+          ? {}
+          : { dawg_wake: { from: { name: wake.name, handle: wake.handle ?? null } } }),
       },
       turnId: null,
       toolCallId: null,

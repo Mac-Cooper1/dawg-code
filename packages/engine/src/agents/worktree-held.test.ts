@@ -205,6 +205,76 @@ describe.skipIf(!sandboxed)("an agent whose worktree the sandbox holds back", ()
     expect(nobody.branches).toBe("");
   });
 
+  it.each([
+    { answered: true, who: "asks in the turn at work, where its card shows" },
+    { answered: false, who: "ends with the reason where no one can be asked" },
+  ])("in a turn a background agent's end woke, $who", async ({ answered }) => {
+    h = await startHarness({
+      engine: { subagents: true, capabilities: { permissionPrompts: answered } },
+      script: {
+        lanes: {
+          // Ends once the turn that started it has, so its end wakes one.
+          looking: {
+            match: { lastUser: "Look around" },
+            replies: [text("Nothing new.", { pacing: { firstEventDelayMs: 2_000 } })],
+          },
+          agent: { match: { lastUser: "Read it" }, replies: [text("It is big.")] },
+          parent: {
+            match: { lastUser: "Go" },
+            replies: [
+              toolCall("Agent", {
+                description: "Look",
+                prompt: "Look around",
+                run_in_background: true,
+              }),
+              text("Started."),
+            ],
+          },
+          woken: {
+            match: { lastUser: "Background agent" },
+            replies: [
+              toolCall("Agent", {
+                description: "Read",
+                prompt: "Read it",
+                isolation: "worktree",
+              }),
+              text("Told."),
+            ],
+          },
+        },
+      },
+    });
+    const harness = h;
+    downloading(h.project);
+    const settings = path.join(h.home, ".dawg", "settings.json");
+    mkdirSync(path.dirname(settings), { recursive: true });
+    writeFileSync(settings, JSON.stringify({ sandbox: { enabled: true } }));
+    const session = await h.engine.createSession({ cwd: h.project });
+    const cards: { turnId: unknown; pending: number }[] = [];
+    session.subscribe((event) => {
+      if (event.event !== "permission.requested") return;
+      const request = event.payload.request as PermissionRequest;
+      setImmediate(() => {
+        cards.push({ turnId: event.payload.turnId, pending: session.pending().length });
+        session.respondPermission(request.requestId, { behavior: "deny", message: "Not now" });
+      });
+    });
+    await session.run({ content: [{ type: "text", text: "Go" }] });
+    const woke = await harness.waitFor(
+      (e) => e.event === "turn.started" && e.payload.wake === true,
+      20_000,
+    );
+    const { turnId } = woke.payload;
+    await harness.waitFor(
+      (e) => e.event === "turn.finished" && e.payload.turnId === turnId,
+      20_000,
+    );
+    expect(cards).toEqual(answered ? [{ turnId, pending: 1 }] : []);
+    const said = JSON.stringify(harness.ofType(session.id, "tool.finished").at(-1)?.payload);
+    expect(said).toContain(answered ? "They said: Not now" : "no one can be asked here");
+    expect(git(h.project, "branch", "--list", "dawg/*")).toBe("");
+  });
+
   it("keeps to settings that let nothing out, and to a mode that asks nothing", async () => {
     const strict = await isolate({
       answer: { behavior: "allow", scope: "once" },

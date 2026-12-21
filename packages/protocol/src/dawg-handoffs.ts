@@ -39,6 +39,8 @@ export const DAWG_CHAIN_LIMITS = {
   maxHops: 4,
   /** Handoffs in one chain, wherever in it they are made. */
   handoffs: 8,
+  /** Milestone 14 (review): the most a dawg's own limit of handoffs in a chain may be. */
+  maxHandoffs: 1000,
   /** A handoff still in line after this long returns to its sender, saying so. */
   waitMinutes: 60,
   /** What was asked, as a field carries it. The run's transcript has all of it. */
@@ -79,6 +81,11 @@ export const DawgRunSchema = z.object({
   cause: DawgRunCauseSchema,
   /** The dawg whose handoff it is, and the session that waits for the answer. Null for no dawg. */
   from: DawgLabelSchema.extend({ sessionId: z.string().min(1) }).nullable(),
+  /**
+   * Added (milestone 14, review): sent by a step of a Workflow in a coding session, that session:
+   * with `cause` "send", told apart from the person's own "Send to a dawg…".
+   */
+  workflow: z.object({ sessionId: z.string().min(1) }).optional(),
 });
 export type DawgRun = z.infer<typeof DawgRunSchema>;
 
@@ -92,6 +99,18 @@ export const SubagentDawgSchema = DawgLabelSchema.extend({
   from: DawgLabelSchema,
   /** What it was asked, as the sender wrote it, cut at `askedCharacters`. */
   asked: z.string().max(DAWG_CHAIN_LIMITS.askedCharacters + 1),
+  /**
+   * Added (milestone 14): a handoff that did not wait (`SubagentInfo.background`): its run's id in
+   * the teammate's inbox and activity, as `dawg.runs` and `dawg.run.updated` give it. `sessionId`
+   * is the run's session as for any handoff, made when the run starts: while it waits in the
+   * inbox (`status` queued) there is nothing to replay yet.
+   */
+  runId: z
+    .string()
+    .regex(/^r-[0-9a-z]{12}$/)
+    .optional(),
+  /** Added (milestone 14): while its run waits in the inbox, the runs ahead of it there. */
+  ahead: z.number().int().nonnegative().optional(),
 });
 export type SubagentDawg = z.infer<typeof SubagentDawgSchema>;
 
@@ -106,6 +125,19 @@ export const DawgHandoffAskSchema = z.object({
   message: z.string().max(DAWG_CHAIN_LIMITS.askedCharacters + 1),
 });
 export type DawgHandoffAsk = z.infer<typeof DawgHandoffAskSchema>;
+
+/**
+ * Added (milestone 14, review): `PermissionRequest.dawgStep`: a Workflow of a coding session hands
+ * a step to this dawg, with no yes for it yet in the session. Answered allow once (this step
+ * alone), allow always (this dawg's steps until the session closes; no rule is saved) or deny; no
+ * rule, hook, mode or check answers it.
+ */
+export const DawgStepAskSchema = z.object({
+  to: DawgLabelSchema,
+  /** The step's words, cut at `askedCharacters`. */
+  message: z.string().max(DAWG_CHAIN_LIMITS.askedCharacters + 1),
+});
+export type DawgStepAsk = z.infer<typeof DawgStepAskSchema>;
 
 /** The teammates a dawg may hand work to: every other dawg, or these, by id. */
 export const DawgHandoffGrantSchema = z.union([z.literal("all"), z.array(DawgIdField)]);

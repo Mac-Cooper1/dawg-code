@@ -31,9 +31,14 @@
  * - Round 8: the large-workflow warning, once the run schedules more agents than the size
  *   guideline's count (25 unless the person chose a guideline) or its tokens are on course to
  *   pass 1.5 million. Advisory only, and not given while ultracode is on.
+ * - Phase 6, milestone 14: `agent()`'s `dawg` hands the step to that dawg: a run of the dawg's
+ *   own, under its grants, budgets and confinement (../dawgs/handoffs.ts), which the run waits for
+ *   as for any agent. It takes no agent type, worktree, model, effort or schema: the dawg has its
+ *   own, and answers in its own words.
  */
 import os from "node:os";
 import type {
+  DawgLabel,
   WorkflowAgent,
   WorkflowAgentState,
   WorkflowPhase,
@@ -123,6 +128,8 @@ export interface AgentProgress {
   pulse?: AgentPulse;
   /** Round 8: tokens its session has used so far, prompt and reply, every task of it included. */
   tokens?: number;
+  /** Phase 6, milestone 14: the dawg a step was handed to, once it is known. */
+  dawg?: DawgLabel;
 }
 
 export type AgentOutcome =
@@ -146,6 +153,8 @@ export interface WorkflowAgentRequest {
   model: string | null;
   effort: string | null;
   isolation: "worktree" | null;
+  /** Phase 6, milestone 14: the dawg the step is handed to, by handle; null for a subagent. */
+  dawg: string | null;
   turnId: string | null;
   signal: AbortSignal;
   progress(update: AgentProgress): void;
@@ -224,6 +233,8 @@ interface Call {
   endings: WorkflowRetryReason[];
   /** Round 8: set to end the current attempt and start another. */
   restart: WorkflowRetryReason | null;
+  /** Phase 6, milestone 14: the dawg its step was handed to, once known. */
+  dawg: DawgLabel | null;
 }
 
 interface Options {
@@ -235,6 +246,8 @@ interface Options {
   phase: string | null;
   stallMs: number | null;
   schema: unknown;
+  /** Phase 6, milestone 14: the dawg the step is handed to, by handle. */
+  dawg: string | null;
 }
 
 interface Job {
@@ -295,6 +308,8 @@ const AGENT_OPTIONS = new Set([
   "stallMs",
   "phase",
   "description",
+  // Phase 6, milestone 14.
+  "dawg",
 ]);
 
 /**
@@ -324,7 +339,10 @@ function readOptions(raw: Record<string, unknown>): Options | { problem: string 
   const effort = text("effort", 20);
   const isolation = text("isolation", 20);
   const phase = text("phase", 120);
+  // A handle, with or without its @, or an id: a handle is at most 32 characters.
+  const dawg = text("dawg", 64);
   for (const value of [
+    dawg,
     label,
     description,
     agentType,
@@ -345,6 +363,21 @@ function readOptions(raw: Record<string, unknown>): Options | { problem: string 
   if (stall !== undefined && stall !== null && (typeof stall !== "number" || !(stall > 0))) {
     return { problem: "agent()'s stallMs must be a number of milliseconds above 0." };
   }
+  // Phase 6, milestone 14: a dawg works as itself, with its own tools, folder, model and words.
+  if (dawg !== null) {
+    const own = [
+      ["agentType", agentType ?? subagentType],
+      ["isolation", isolation],
+      ["model", model],
+      ["effort", effort],
+      ["schema", raw.schema ?? null],
+    ].find(([, value]) => value !== null);
+    if (own !== undefined) {
+      return {
+        problem: `agent()'s dawg takes no ${own[0] as string}: the dawg works as itself, with its own tools, folder, model and words.`,
+      };
+    }
+  }
   return {
     label: (label as string | null) ?? (description as string | null),
     agentType: (agentType as string | null) ?? (subagentType as string | null),
@@ -354,6 +387,7 @@ function readOptions(raw: Record<string, unknown>): Options | { problem: string 
     phase: phase as string | null,
     stallMs: typeof stall === "number" ? stall : null,
     schema: raw.schema ?? null,
+    dawg: dawg as string | null,
   };
 }
 
@@ -691,6 +725,7 @@ export class WorkflowRunner {
       retryReason: null,
       endings: [],
       restart: null,
+      dawg: null,
     };
     this.#calls.push(call);
     this.#phases.get(call.phase)?.calls.push(call);
@@ -789,6 +824,7 @@ export class WorkflowRunner {
           phase: null,
           stallMs: null,
           schema: null,
+          dawg: null,
         },
         resolve,
       });
@@ -1048,6 +1084,7 @@ export class WorkflowRunner {
       }
       if (update.state !== undefined) watch.running(update.state === "running");
       if (update.queuePosition !== undefined) call.queuePosition = update.queuePosition;
+      if (update.dawg !== undefined) call.dawg = update.dawg;
       if (update.activity !== undefined) call.activity = update.activity;
       if (update.pulse !== undefined) watch.pulse(update.pulse);
       if (update.tokens !== undefined && call.agentId !== null) {
@@ -1067,6 +1104,7 @@ export class WorkflowRunner {
             model: options.model,
             effort: options.effort,
             isolation: options.isolation,
+            dawg: options.dawg,
             turnId: this.#o.turnId,
             signal: controller.signal,
             progress,
@@ -1327,6 +1365,7 @@ export class WorkflowRunner {
       endedAt: call.endedAt,
       ...(call.attempt > 1 ? { attempt: call.attempt } : {}),
       ...(call.retryReason === null ? {} : { retryReason: call.retryReason }),
+      ...(call.dawg === null ? {} : { dawg: call.dawg }),
     };
   }
 }

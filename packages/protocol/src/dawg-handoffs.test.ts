@@ -1,12 +1,18 @@
 import { describe, expect, it } from "vitest";
 import { dawgEditProposal, dawgProposal } from "./__fixtures__/samples.ts";
-import { PermissionRequestSchema } from "./common.ts";
+import {
+  onlyThePersonCard,
+  PermissionRequestSchema,
+  PermissionResponseSchema,
+  personOnlyRefusal,
+} from "./common.ts";
 import { DawgGrantSchema } from "./dawg-grants.ts";
 import { askedText, DAWG_CHAIN_LIMITS, DawgRunSchema } from "./dawg-handoffs.ts";
 import { DawgSettingsSchema } from "./dawg-tab.ts";
 import { DawgGrantsSchema } from "./dawgs.ts";
 import { TurnStartedEventSchema } from "./events.ts";
 import { SubagentInfoSchema } from "./subagents.ts";
+import { WorkflowAgentSchema } from "./workflows.ts";
 
 const rex = { id: "d-rex00001", name: "Rex" };
 const scout = { id: "d-scout001", name: "Scout" };
@@ -143,5 +149,124 @@ describe("handoffs in the protocol", () => {
     expect(cut.endsWith("…")).toBe(true);
     expect(cut).toBe(`${"a".repeat(max - 1)}…`);
     expect(askedText("b".repeat(max + 5))).toHaveLength(max + 1);
+  });
+});
+
+describe("handoffs that do not wait (milestone 14)", () => {
+  it("lists one as a background row with its run's id, and where it is in the inbox", () => {
+    const row = {
+      ...info,
+      sessionId: "r-0123456789ab",
+      background: true,
+      status: "queued",
+      dawg: {
+        ...scout,
+        handle: "scout",
+        from: rex,
+        asked: "Find two pages",
+        runId: "r-0123456789ab",
+        ahead: 1,
+      },
+    };
+    const parsed = SubagentInfoSchema.parse(row);
+    expect(parsed.dawg).toMatchObject({ runId: "r-0123456789ab", ahead: 1 });
+    // An older row is as it was; a run's id is a run's.
+    expect(SubagentInfoSchema.parse(info).dawg).toBeUndefined();
+    const bad = { ...row, dawg: { ...row.dawg, runId: "../run" } };
+    expect(SubagentInfoSchema.safeParse(bad).success).toBe(false);
+    expect(SubagentInfoSchema.safeParse({ ...row, dawg: { ...row.dawg, ahead: -1 } }).success).toBe(
+      false,
+    );
+  });
+
+  it("marks the turn a report woke with whose report it is", () => {
+    const turn = {
+      sessionId: "chat-1",
+      seq: 9,
+      time: 1,
+      turnId: "t2",
+      prompt: { content: [{ type: "text", text: "Scout (@scout) ended the work you handed it." }] },
+      command: null,
+      wake: true,
+      dawgWake: { ...scout, handle: "scout" },
+    };
+    expect(TurnStartedEventSchema.parse(turn).dawgWake?.name).toBe("Scout");
+    const { dawgWake: _wake, ...plain } = turn;
+    expect(TurnStartedEventSchema.parse(plain).dawgWake).toBeUndefined();
+  });
+
+  it("names the dawg a Workflow's step was handed to", () => {
+    const agent = {
+      index: 0,
+      label: "Scout finds the date",
+      phase: null,
+      state: "completed",
+      agentId: null,
+      sessionId: "run-1",
+      queuePosition: null,
+      replayed: false,
+      activity: null,
+      result: "2 March",
+      error: null,
+      startedAt: 1,
+      endedAt: 2,
+      dawg: { ...scout, handle: "scout" },
+    };
+    expect(WorkflowAgentSchema.parse(agent).dawg?.id).toBe(scout.id);
+    const { dawg: _dawg, ...plain } = agent;
+    expect(WorkflowAgentSchema.parse(plain).dawg).toBeUndefined();
+  });
+});
+
+describe("a coding session's Workflow step to a dawg (milestone 14, review)", () => {
+  it("asks on a card of its own, and its run says it was a workflow's", () => {
+    const request = {
+      requestId: "q1",
+      toolCallId: "wf-1-dawg-0",
+      toolName: "Workflow",
+      input: { dawg: "scout", message: "Find the date." },
+      title: "Let this session's workflow hand work to Scout (@scout)?",
+      reason: "A workflow the model wrote here hands a step to Scout.",
+      suggestions: [],
+      dawgStep: { to: { ...scout, handle: "scout" }, message: "Find the date." },
+    };
+    expect(PermissionRequestSchema.parse(request).dawgStep?.to.name).toBe("Scout");
+    const run = { cause: "send", from: null, workflow: { sessionId: "s-coding" } };
+    expect(DawgRunSchema.parse(run).workflow?.sessionId).toBe("s-coding");
+    // The person's own "Send to a dawg…" is as it was: no new cause.
+    expect(DawgRunSchema.parse({ cause: "send", from: null }).workflow).toBeUndefined();
+    expect(DawgRunSchema.safeParse({ ...run, workflow: { sessionId: "" } }).success).toBe(false);
+  });
+});
+
+describe("a card only the person answers (onlyThePersonCard)", () => {
+  it("is a proposal, a change suggested, a first handoff or a Workflow's step to a dawg", () => {
+    const base = PermissionRequestSchema.parse({
+      requestId: "q1",
+      toolCallId: "c1",
+      toolName: "Bash",
+      input: {},
+      title: "Run a command",
+      reason: "No rule allows it.",
+      suggestions: [],
+    });
+    expect(onlyThePersonCard(base)).toBe(false);
+    const step = { to: { ...scout, handle: "scout" }, message: "Find the date." };
+    expect(onlyThePersonCard({ ...base, dawgStep: step })).toBe(true);
+    const grant = { from: scout, to: scout, message: "Check it." };
+    expect(onlyThePersonCard({ ...base, dawgGrant: grant })).toBe(true);
+    expect(onlyThePersonCard({ ...base, dawg: dawgProposal })).toBe(true);
+    expect(onlyThePersonCard({ ...base, dawgEdit: dawgEditProposal })).toBe(true);
+    // A teammate's ordinary ask is none: a program may allow it, once.
+    expect(onlyThePersonCard({ ...base, askedBy: scout })).toBe(false);
+    // Where it is refused, it says where the person can answer: a coding session's, in that one.
+    expect(personOnlyRefusal({ ...base, dawgGrant: grant })).toBe(
+      "Only the person can answer this, in the dawg-code app or with `dawg dawgs chat` at a terminal.",
+    );
+    expect(personOnlyRefusal({ ...base, dawgStep: step })).toBe(
+      "Only the person can answer this, in the dawg-code app or with `dawg` at a terminal.",
+    );
+    const no = { behavior: "deny", message: "Not here.", unasked: true };
+    expect(PermissionResponseSchema.parse(no)).toEqual(no);
   });
 });

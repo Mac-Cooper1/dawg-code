@@ -348,6 +348,14 @@ describe("permission requests", () => {
     ]);
   });
 
+  it("offers no always for an ask from a dawg's run: only the person changes its rules (Phase 6)", () => {
+    const asks = request({ askedBy: { id: "d-scout001", name: "Scout" } });
+    const { toolCall, choices } = permissionAsk(asks, cwd, "c1");
+    expect(choices.map((c) => c.option.optionId)).toEqual(["allow-once", "reject-once"]);
+    expect(JSON.stringify(toolCall)).not.toContain("Always allow");
+    expect(JSON.stringify(permissionAsk(request(), cwd, "c1").toolCall)).toContain("Always allow");
+  });
+
   it("shows the call, the reason, auto mode's verdict and a workflow's whole script", () => {
     const call = permissionToolCall(
       request({

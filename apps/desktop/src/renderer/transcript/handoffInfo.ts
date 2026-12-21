@@ -32,6 +32,11 @@ export interface HandoffPlace {
   from: DawgLabel | null;
   /** Every teammate of the block, in the order of the calls. */
   names: readonly string[];
+  /**
+   * Milestone 14: every row of the block was handed over without waiting, so its head says so.
+   * Absent: they wait.
+   */
+  noWait?: boolean;
 }
 
 export type HandoffPlaces = ReadonlyMap<string, HandoffPlace>;
@@ -88,16 +93,33 @@ export function handoffPlaces(
   for (const block of blocks) {
     const names = block.map(teammateName);
     const from = block.find((item) => item.agent?.dawg !== undefined)?.agent?.dawg?.from ?? null;
+    const noWait = block.every(handedWithoutWaiting);
     block.forEach((item, index) => {
       places.set(item.id, {
         first: index === 0,
         last: index === block.length - 1,
         from,
         names,
+        ...(noWait ? { noWait } : {}),
       });
     });
   }
   return places;
+}
+
+/**
+ * Milestone 14: a handoff that did not wait: the engine's row says so (a background one, with its
+ * run's id), or the call asked for it before the engine said anything.
+ */
+export function handedWithoutWaiting(item: ToolCallItem): boolean {
+  const agent = item.agent;
+  if (agent !== undefined) return agent.background && agent.dawg?.runId !== undefined;
+  return item.input.wait === false;
+}
+
+/** Milestone 14: a handoff that did not wait whose run is still in the teammate's inbox. */
+export function inInbox(item: ToolCallItem): boolean {
+  return handedWithoutWaiting(item) && item.agent?.status === "queued";
 }
 
 /** A row's state in a word, for its mark and its accessible name. */

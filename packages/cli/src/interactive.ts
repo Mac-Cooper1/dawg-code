@@ -21,6 +21,7 @@ import {
   type EngineEvent,
   type EventPayload,
   isSessionEvent,
+  onlyThePersonCard,
   type PendingRequest,
   type PermissionRequest,
   type PermissionResponse,
@@ -511,6 +512,11 @@ export async function runInteractive(
             await refuseForPipe(client, request, view, err);
             continue;
           }
+          // Phase 6: nor does one answer a card only the person answers.
+          if (!tty && personOnly(request)) {
+            await refuseForPipe(client, request, view, err, PERSON_ONLY_REFUSAL);
+            continue;
+          }
           const closer = closers.get(requestIdOf(request)) ?? new AbortController();
           await answer(client, request, lines, view, err, closer.signal, io.env);
           continue;
@@ -732,6 +738,11 @@ export async function runInteractive(
         holdWhileTyping();
       }
       if (line === null) break;
+      // Phase 6: a card only the person answers is never answered by a line from a pipe.
+      while (!tty && active === null && requests[0] !== undefined && personOnly(requests[0])) {
+        const card = requests.shift() as RequestEvent;
+        await refuseForPipe(client, card, view, err, PERSON_ONLY_REFUSAL);
+      }
       // Between turns, a line answers a background agent's permission request first.
       const idle = requests[0];
       if (active === null && idle?.event === "permission.requested") {
@@ -1053,6 +1064,18 @@ async function ask(
 }
 
 /** Round 6 review: why an engine-started turn's request is refused when input is a pipe. */
+/**
+ * Phase 6: a card only the person answers (a first handoff, a Workflow's step to a dawg, a dawg's
+ * proposal), while input comes from a pipe: a program wrote those lines, so none answers it.
+ */
+const PERSON_ONLY_REFUSAL =
+  "only the person answers this card, at a terminal or in dawg-code, never a line from a pipe";
+
+/** Whether a request is a card only the person answers (`onlyThePersonCard`). */
+function personOnly(request: RequestEvent): boolean {
+  return request.event === "permission.requested" && onlyThePersonCard(request.payload.request);
+}
+
 const PIPE_REFUSAL =
   "no one can answer it here: a scheduled prompt or a monitor started this turn, and lines from a pipe answer only your own turns";
 
@@ -1066,13 +1089,14 @@ async function refuseForPipe(
   request: RequestEvent,
   view: View,
   err: (line: string) => void,
+  why: string = PIPE_REFUSAL,
 ): Promise<void> {
   const sessionId = request.payload.sessionId;
-  const message = `Refused: ${PIPE_REFUSAL}.`;
+  const message = `Refused: ${why}.`;
   try {
     switch (request.event) {
       case "permission.requested":
-        view.line(`(${request.payload.request.toolName} denied: ${PIPE_REFUSAL})`);
+        view.line(`(${request.payload.request.toolName} denied: ${why})`);
         await client.request("permission.respond", {
           sessionId,
           requestId: request.payload.request.requestId,

@@ -291,6 +291,9 @@ export function createTestStore(patch?: (state: AppState) => Partial<AppState>):
     setHandoffGrant: vi.fn(async (_dawgId: string, to: string, on: boolean) => ({
       dawgs: on ? [to] : [],
     })),
+    // Phase 6, milestone 14: "Send to a dawg…".
+    openSendToDawg: vi.fn(),
+    sendToDawg: vi.fn(async () => null),
     // Phase 6, milestone 9.
     importDawg: vi.fn(done),
     makeImportedDawg: vi.fn(done),

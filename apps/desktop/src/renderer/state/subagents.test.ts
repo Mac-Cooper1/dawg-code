@@ -16,6 +16,7 @@ import {
   openSession,
   type Stream,
 } from "./__fixtures__/streams.ts";
+import { NOTHING_STOPPED } from "./actions.ts";
 import { selectSubagentPanel, selectTasksPane, selectTranscript } from "./selectors.ts";
 import { type AppStoreApi, createAppStore } from "./store.ts";
 import type { ToolCallItem, UserMessageItem } from "./types.ts";
@@ -314,5 +315,16 @@ describe("an agent's own transcript", () => {
     await vi.waitFor(() =>
       expect(store.getState().sessions[ID]?.subagents[0]?.status).toBe("stopped"),
     );
+  });
+
+  // Phase 6, milestone 14 (review): a handoff that did not wait, whose run another dawg-code holds,
+  // is not stopped: the answer says so, and so does the window.
+  it("says so when the engine stopped nothing", async () => {
+    const { engine, store } = await started();
+    emitAgent(engine, { background: true });
+    await vi.waitFor(() => expect(store.getState().sessions[ID]?.subagents).toHaveLength(1));
+    engine.overrides["subagent.stop"] = () => ({ stopped: false });
+    await expect(store.getState().actions.stopSubagent(ID, "agent-1")).resolves.toBe(false);
+    expect(store.getState().notices.map((n) => n.text)).toContain(NOTHING_STOPPED);
   });
 });
