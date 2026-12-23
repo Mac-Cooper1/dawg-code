@@ -22,11 +22,33 @@ export const InstalledRecordSchema = z.object({
 });
 export type InstalledRecord = z.infer<typeof InstalledRecordSchema>;
 
+/**
+ * What a model file's header said (`readModelFileCache` in @dawg/models), with the size and
+ * modification time of the file it was read from: a file replaced at the same path is read again.
+ */
+export const ModelFileHeaderSchema = z.object({
+  sizeBytes: z.number().int().nonnegative(),
+  mtimeMs: z.number().nonnegative(),
+  /** f16 cache bytes per token; null when the header was read but does not say for sure. */
+  cacheBytesPerToken: z.number().int().positive().nullable(),
+  /** The context it was trained for, or null. */
+  trainedContext: z.number().int().positive().nullable(),
+  /** The file, or every part of a split model; null when unknown. */
+  weightsBytes: z.number().int().nonnegative().nullable(),
+});
+export type ModelFileHeader = z.infer<typeof ModelFileHeaderSchema>;
+
 export const ModelFileRecordSchema = z.object({
   /** "file:<sha256 of the path>". */
   id: z.string().min(1),
   path: z.string().min(1),
   sizeBytes: z.number().int().nonnegative(),
+  /**
+   * Added in 0.1.1, so optional: a record saved by 0.1.0 has none and is read again. 0.1.0 reading
+   * a newer file drops it (objects strip unknown keys), and this version reads the header again.
+   * One that does not parse is dropped and read again too, rather than costing the whole list.
+   */
+  header: ModelFileHeaderSchema.optional().catch(undefined),
 });
 export type ModelFileRecord = z.infer<typeof ModelFileRecordSchema>;
 

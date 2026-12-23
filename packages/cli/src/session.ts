@@ -1,12 +1,6 @@
 /** Opening the session a run works in: new, `--continue` or `--resume`. */
 
 import {
-  CORE_TOOLS,
-  createPromptAssembler,
-  createTokenEstimator,
-  INTERACTIVE_TOOLS,
-} from "@dawg/engine";
-import {
   type Client,
   type DawgChatChoice,
   ErrorCodes,
@@ -25,33 +19,31 @@ import { McpConfigError, readMcpConfigs } from "./mcp-config.ts";
  */
 export const RECOMMENDED_CONTEXT_WINDOW = 32_768;
 
-let prefixEstimate: number | null = null;
-
-/** Tokens the instructions and tool definitions take, before any project instruction files. */
-export function estimatedPrefixTokens(): number {
-  if (prefixEstimate === null) {
-    const prefix = createPromptAssembler().prefix({
-      tools: [...CORE_TOOLS, ...INTERACTIVE_TOOLS],
-      instructions: "",
-    });
-    prefixEstimate = createTokenEstimator().estimate({
-      messages: [prefix.system],
-      tools: prefix.tools,
-    });
-  }
-  return prefixEstimate;
-}
-
-/** The warning for a context window too small to work in comfortably, or null when it is fine. */
-export function contextWindowWarning(contextWindow: number): string | null {
+/**
+ * The warning for a context window too small to work in comfortably, or null when it is fine.
+ * It quotes the engine's estimate of what every request of the session starts with
+ * (`SessionSnapshot.contextPrefix`): every tool the session is offered and its instruction
+ * files, not a fixed list.
+ */
+export function contextWindowWarning(
+  snapshot: Pick<SessionSnapshot, "modelInfo" | "contextPrefix">,
+): string | null {
+  const contextWindow = snapshot.modelInfo?.contextWindow ?? 0;
   if (contextWindow <= 0 || contextWindow >= RECOMMENDED_CONTEXT_WINDOW) return null;
-  const prefix = Math.round(estimatedPrefixTokens() / 500) * 500;
   const n = (value: number) => value.toLocaleString("en-US");
-  return (
-    `Warning: the model's context window is ${n(contextWindow)} tokens, and dawg's instructions ` +
-    `and tool definitions take about ${n(prefix)} of them, which leaves little room to work. ` +
-    `Load the model with a context of ${n(RECOMMENDED_CONTEXT_WINDOW)} tokens or more.`
-  );
+  const load = `Load the model with a context of ${n(RECOMMENDED_CONTEXT_WINDOW)} tokens or more.`;
+  const window = `Warning: the model's context window is ${n(contextWindow)} tokens`;
+  const prefix = snapshot.contextPrefix;
+  if (prefix === undefined) {
+    return `${window}, which leaves little room once dawg's instructions and tool definitions are in it. ${load}`;
+  }
+  // The instruction part holds the memory prompt as well as any CLAUDE.md, as /context counts it,
+  // so the sentence does not split it out.
+  const total = prefix.systemPrompt + prefix.instructions + prefix.tools;
+  const about = n(Math.max(100, Math.round(total / 100) * 100));
+  return total >= contextWindow
+    ? `${window}, but every request starts with about ${about} tokens of instructions and tool definitions, more than the window holds. ${load}`
+    : `${window}, and every request starts with about ${about} tokens of instructions and tool definitions, which leaves little room to work. ${load}`;
 }
 
 /** A failure the run reports and exits on. */
@@ -172,7 +164,7 @@ export async function openSession(
     });
     snapshot = { ...snapshot, session: { ...snapshot.session, effort } };
   }
-  const warning = contextWindowWarning(snapshot.modelInfo?.contextWindow ?? 0);
+  const warning = contextWindowWarning(snapshot);
   if (warning !== null) log(warning);
   return snapshot;
 }
@@ -198,7 +190,7 @@ export async function openChat(
     });
     snapshot = { ...snapshot, session: { ...snapshot.session, effort } };
   }
-  const warning = contextWindowWarning(snapshot.modelInfo?.contextWindow ?? 0);
+  const warning = contextWindowWarning(snapshot);
   if (warning !== null) log(warning);
   return snapshot;
 }

@@ -29,8 +29,14 @@ import { messageOf } from "./format.ts";
 /** Slot 0 for conversations, slot 1 for side requests: what grants hand the engine. The ids are the same for every window. */
 export const RUNTIME_SLOTS = twoSlotLayout(1).slotIds;
 
-/** The window a model file gets per slot: its size alone does not say what its cache costs. */
+/**
+ * A model file's window per slot when its header does not say what its cache costs, and the
+ * least it gets when it does: no Mac gets a smaller window for a model file than this, as before
+ * the header was read.
+ */
 export const MODEL_FILE_CONTEXT = 32_768;
+/** The largest window the catalog gives any model; a model file's is capped there too. */
+export const LARGEST_CONTEXT = 262_144;
 /** No model is loaded with less than this per slot, however tight memory is. */
 export const MIN_CONTEXT = 8_192;
 
@@ -84,9 +90,9 @@ export type CreateRuntime = (launch: RuntimeLaunch) => Promise<BundledRuntime>;
 /**
  * The conversation's window: the catalog entry's default, capped so the shared cache (the window
  * plus the side requests' reserve) fits the memory rule (weights + cache + 2 GB within 70% of
- * memory), and never under `MIN_CONTEXT`. Model files get `MODEL_FILE_CONTEXT`. Rounded down to
- * a multiple of 1024. `reservedBytes` is memory something running beside the model (the helper
- * model) takes out of the same budget.
+ * memory), and never under `MIN_CONTEXT`. Without an entry it is `MODEL_FILE_CONTEXT`; model files
+ * are sized by `modelFileContextPerSlot`. Rounded down to a multiple of 1024. `reservedBytes` is
+ * memory something running beside the model (the helper model) takes out of the same budget.
  */
 export function contextPerSlot(
   entry: CatalogEntry | undefined,
@@ -104,6 +110,46 @@ export function contextPerSlot(
   );
   const window = Math.min(entry.context.default, cacheTokens - UTILITY_CONTEXT_RESERVE);
   return Math.max(MIN_CONTEXT, Math.floor(window / 1024) * 1024);
+}
+
+/** What a model file's header said: see `readModelFileCache` in @dawg/models. */
+export interface ModelFileCost {
+  /** f16 cache bytes per token, or null when the header does not say for sure. */
+  cacheBytesPerToken: number | null;
+  /** The window it was trained for, or null. */
+  trainedContext: number | null;
+  /** The file, or every part of a split model; null when unknown. */
+  weightsBytes: number | null;
+}
+
+/**
+ * A model file's window, worked out like a catalog model's from its header: the largest window
+ * whose shared cache (the window plus the side requests' reserve) fits the memory rule beside its
+ * weights, capped at the context it was trained for and at `LARGEST_CONTEXT`, rounded down to a
+ * multiple of 1024. Never under `MODEL_FILE_CONTEXT`, so no Mac gets less than it did before, and
+ * exactly that when the cost is unknown. `reservedBytes` is the helper model's share, as for
+ * catalog models.
+ */
+export function modelFileContextPerSlot(
+  cost: ModelFileCost | undefined,
+  memoryBytes: number,
+  reservedBytes = 0,
+): number {
+  if (!cost || cost.cacheBytesPerToken === null || cost.weightsBytes === null) {
+    return MODEL_FILE_CONTEXT;
+  }
+  const cacheTokens = maxContextForMemory(
+    cost.weightsBytes,
+    cost.cacheBytesPerToken,
+    memoryBytes,
+    reservedBytes,
+  );
+  const window = Math.min(
+    cacheTokens - UTILITY_CONTEXT_RESERVE,
+    cost.trainedContext ?? LARGEST_CONTEXT,
+    LARGEST_CONTEXT,
+  );
+  return Math.max(MODEL_FILE_CONTEXT, Math.floor(window / 1024) * 1024);
 }
 
 /** A sentence for a runtime failure. */

@@ -1,7 +1,8 @@
 import { text, toolCall } from "@dawg/mock-model";
 import type { ContextBreakdown, Usage } from "@dawg/protocol";
 import { afterEach, describe, expect, it } from "vitest";
-import { fakeCompactor } from "./__fixtures__/fakes.ts";
+import type { JsonSchema, ToolSchema } from "../contracts/model.ts";
+import { fakeCompactor, fakeEstimator } from "./__fixtures__/fakes.ts";
 import { type Harness, startHarness } from "./__fixtures__/harness.ts";
 import { splitContext } from "./usage.ts";
 
@@ -71,6 +72,31 @@ describe("context usage", () => {
       compactAt: 6500,
       breakdown: second.breakdown,
     });
+  });
+
+  it("puts what every request starts with in the snapshot, every tool it sends counted", async () => {
+    h = await startHarness({ files: { "CLAUDE.md": "Use tabs.\n" }, script: [text("one")] });
+    const session = await h.engine.createSession({ cwd: h.project });
+    const { messages: _none, ...before } = session.contextUsage().breakdown;
+    const prefix = session.snapshot().contextPrefix;
+    // The same numbers /context shows before the first request.
+    expect(prefix).toEqual(before);
+    expect(prefix?.instructions).toBeGreaterThan(0);
+
+    await session.run(ask("first"));
+    const body = h.mock.chatRequests[0]?.body as {
+      tools?: { function: { name: string; description: string; parameters: JsonSchema } }[];
+    };
+    const sent: ToolSchema[] = (body.tools ?? []).map(({ function: f }) => ({
+      name: f.name,
+      description: f.description,
+      parameters: f.parameters,
+    }));
+    expect(sent.length).toBeGreaterThan(1);
+    const empty = fakeEstimator.estimate({ messages: [], tools: [] });
+    expect(prefix?.tools).toBe(
+      Math.round(fakeEstimator.estimate({ messages: [], tools: sent }) - empty),
+    );
   });
 
   it("estimates before the first request, and updates after compaction and on resume", async () => {

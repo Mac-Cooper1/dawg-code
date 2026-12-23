@@ -39,9 +39,11 @@ import {
   helperWorkingSetBytes,
   isHelperEntry,
   MEMORY_BUDGET_FRACTION,
+  type ModelFileCache,
   type RemoteResult,
   RUNTIME_OVERHEAD_BYTES,
   type RuntimeState,
+  readModelFileCache,
   recommend,
   recommendHelper,
   toEndpoint,
@@ -82,7 +84,7 @@ import {
   contextPerSlot,
   describeRuntimeError,
   HELPER_SLOTS,
-  MODEL_FILE_CONTEXT,
+  modelFileContextPerSlot,
   RUNTIME_SLOTS,
   type RuntimeEvent,
   type RuntimeLaunch,
@@ -90,6 +92,7 @@ import {
 import { listeners, type ModelAnswer, type ModelService } from "./service.ts";
 import type {
   InstalledRecord,
+  ModelFileHeader,
   ModelFileRecord,
   ModelsFile,
   ModelsStore,
@@ -131,6 +134,8 @@ export interface ModelBackend {
   connectRemote(options: { url: string; apiKey?: string }): Promise<RemoteResult>;
   createRuntime: CreateRuntime;
   residentBytes(pid: number): Promise<number | null>;
+  /** Reads a model file's header for its cache cost. Default: `readModelFileCache`. */
+  readModelFile?(file: string): Promise<ModelFileCache>;
 }
 
 /**
@@ -227,6 +232,8 @@ const ACTIVE_PHASES = new Set<DownloadState["phase"]>([
 ]);
 const ENDED_PHASES = new Set<DownloadState["phase"]>(["done", "failed", "cancelled"]);
 const LOCAL_KINDS = ["ollama", "lmstudio"] as const;
+/** How long quitting waits for model file headers still being read. */
+const HEADER_QUIT_WAIT_MS = 2000;
 /** How many times the end-to-end test hook asks its server before giving up (about 4 s in all). */
 const TEST_SERVER_TRIES = 5;
 const SERVER_NAMES: Record<"ollama" | "lmstudio", string> = {
@@ -262,6 +269,10 @@ export class ModelManager implements ModelService {
   private pendingLoad: { modelId: string; promise: Promise<Endpoint> } | null = null;
   private runtimeQueue: Promise<unknown> = Promise.resolve();
   private generation = 0;
+  /** Model file headers being read, by model id, so a load and the launch read share one. */
+  private readonly headerReads = new Map<string, Promise<boolean>>();
+  /** The read after launch of headers saved by 0.1.0 or of files changed since. */
+  private headerRefresh: Promise<void> = Promise.resolve();
 
   /** The helper model's runtime, apart from the main one, with a queue of its own. */
   private helper: LoadedRuntime | null = null;
@@ -331,12 +342,20 @@ export class ModelManager implements ModelService {
     this.pollTimer.unref?.();
     this.pump();
     this.changed();
+    this.headerRefresh = this.refreshFileHeaders();
   }
 
   async dispose(): Promise<void> {
     if (this.disposed) return;
     this.disposed = true;
     if (this.ready) await this.ready.catch(() => {});
+    // Header reads normally take a moment; one stuck on a stalled disk must not hold up quitting.
+    await Promise.race([
+      this.headerRefresh,
+      new Promise<void>((resolve) => {
+        setTimeout(resolve, HEADER_QUIT_WAIT_MS).unref?.();
+      }),
+    ]);
     this.scanAbort?.abort();
     if (this.pollTimer) clearInterval(this.pollTimer);
     if (this.emitTimer) clearTimeout(this.emitTimer);
@@ -629,7 +648,7 @@ export class ModelManager implements ModelService {
 
   private fileOption(file: ModelFileRecord): ModelOption {
     const loaded = this.loadedEndpoint(file.id);
-    const context = loaded?.contextWindow ?? MODEL_FILE_CONTEXT;
+    const context = loaded?.contextWindow ?? this.fileContext(file);
     const name = fileLabel(file.path);
     return {
       id: file.id,
@@ -937,19 +956,124 @@ export class ModelManager implements ModelService {
     }
     const id = fileModelId(filePath);
     if (!this.fileRecord(id)) {
+      const { header, reason } = await this.readHeader(filePath, info);
       const hadDefault = this.effectiveDefault(this.installedOptions()) !== null;
+      const record: ModelFileRecord = { id, path: filePath, sizeBytes: info.size, header };
       this.saved = {
         ...this.saved,
-        files: [...this.saved.files, { id, path: filePath, sizeBytes: info.size }],
+        files: [...this.saved.files, record],
         ...(hadDefault ? {} : { defaultModelId: id }),
       };
       await this.save();
       this.log(`Added the model file ${filePath}.`);
+      this.logHeader(record, reason);
+      this.changed();
+      this.modelsChanged();
+    } else if (await this.ensureFileHeader(id)) {
       this.changed();
       this.modelsChanged();
     }
     const file = this.fileRecord(id) as ModelFileRecord;
     return { option: this.fileOption(file), memoryWarning: this.fileMemoryWarning(file.sizeBytes) };
+  }
+
+  /** A model file's window on this Mac, from what its header said, beside the helper when it runs. */
+  private fileContext(file: ModelFileRecord): number {
+    return modelFileContextPerSlot(
+      file.header,
+      this.machineInfo().memoryBytes,
+      this.helperReserveBytes(),
+    );
+  }
+
+  /** Reads a model file's header. Never rejects: what cannot be read is unknown. */
+  private async readHeader(
+    filePath: string,
+    info: { size: number; mtimeMs: number },
+  ): Promise<{ header: ModelFileHeader; reason?: string }> {
+    const read = this.backend.readModelFile ?? readModelFileCache;
+    const cache: ModelFileCache = await read(filePath).catch((error: unknown) => ({
+      cacheBytesPerToken: null,
+      trainedContext: null,
+      weightsBytes: null,
+      reason: messageOf(error),
+    }));
+    const header: ModelFileHeader = {
+      sizeBytes: info.size,
+      mtimeMs: info.mtimeMs,
+      cacheBytesPerToken: cache.cacheBytesPerToken,
+      trainedContext: cache.trainedContext,
+      weightsBytes: cache.weightsBytes,
+    };
+    return cache.reason === undefined ? { header } : { header, reason: cache.reason };
+  }
+
+  /** One line per header read: the file, its cost, its trained context and the window it gives. */
+  private logHeader(file: ModelFileRecord, reason?: string): void {
+    const header = file.header;
+    if (!header) return;
+    const cost =
+      header.cacheBytesPerToken === null
+        ? `its cache size is unknown${reason ? ` (${reason})` : ""}`
+        : `${Number((header.cacheBytesPerToken / 1024).toFixed(2))} KiB of cache per token`;
+    const trained =
+      header.trainedContext === null
+        ? "no trained context"
+        : `trained for ${formatContext(header.trainedContext)}`;
+    this.log(
+      `Read the header of ${file.path}: ${cost}, ${trained}; ${formatContext(this.fileContext(file))} context per slot.`,
+    );
+  }
+
+  /**
+   * Reads a model file's header again when the saved one is missing (a record from 0.1.0) or was
+   * read from a file of another size or time (replaced at the same path). Resolves true when it
+   * read one. Reads of one file share one promise.
+   */
+  private ensureFileHeader(id: string): Promise<boolean> {
+    const running = this.headerReads.get(id);
+    if (running) return running;
+    const read = this.refreshFileHeader(id).finally(() => this.headerReads.delete(id));
+    this.headerReads.set(id, read);
+    return read;
+  }
+
+  private async refreshFileHeader(id: string): Promise<boolean> {
+    const file = this.fileRecord(id);
+    if (!file) return false;
+    const info = await stat(file.path).catch(() => null);
+    // A file that is gone fails its load with the runtime's own message.
+    if (!info?.isFile()) return false;
+    const saved = file.header;
+    if (saved && saved.sizeBytes === info.size && saved.mtimeMs === info.mtimeMs) return false;
+    const { header, reason } = await this.readHeader(file.path, info);
+    const current = this.fileRecord(id);
+    if (!current) return false;
+    const updated: ModelFileRecord = { ...current, sizeBytes: info.size, header };
+    this.saved = {
+      ...this.saved,
+      files: this.saved.files.map((f) => (f.id === id ? updated : f)),
+    };
+    this.logHeader(updated, reason);
+    if (!this.disposed) {
+      await this.save().catch((error: unknown) =>
+        this.log(`Could not save models: ${messageOf(error)}`),
+      );
+    }
+    return true;
+  }
+
+  /** After launch: reads the headers 0.1.0 never saved, and those of files changed since. */
+  private async refreshFileHeaders(): Promise<void> {
+    let read = false;
+    for (const file of this.saved.files) {
+      if (this.disposed) return;
+      if (await this.ensureFileHeader(file.id)) read = true;
+    }
+    if (read) {
+      this.changed();
+      this.modelsChanged();
+    }
   }
 
   /** The spec: any GGUF is accepted, with a warning instead of a refusal when it may not fit. */
@@ -1146,7 +1270,12 @@ export class ModelManager implements ModelService {
     }
     const file = this.fileRecord(modelId);
     if (file) {
-      return { modelId, modelPath: file.path, contextPerSlot: MODEL_FILE_CONTEXT, ...idleUnload };
+      return {
+        modelId,
+        modelPath: file.path,
+        contextPerSlot: this.fileContext(file),
+        ...idleUnload,
+      };
     }
     throw new ModelError("That model is not on this Mac.");
   }
@@ -1154,6 +1283,11 @@ export class ModelManager implements ModelService {
   /** Loads a model, replacing the one loaded. Runs inside `serial`. */
   private async loadNow(modelId: string, force = false): Promise<Endpoint> {
     if (this.disposed) throw new ModelError("The app is quitting.");
+    // A model file's window comes from its header: never launch on one that is missing or stale.
+    if (this.fileRecord(modelId) && (await this.ensureFileHeader(modelId))) {
+      this.changed();
+      this.modelsChanged();
+    }
     const launch = this.launchFor(modelId);
     const current = this.runtime;
     if (current?.modelId === modelId && current.handle && !current.error && !force) {

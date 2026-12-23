@@ -1,6 +1,12 @@
-import { readFile, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
-import { cachePaths, DownloadError } from "@dawg/models";
+import {
+  cachePaths,
+  DownloadError,
+  helperWorkingSetBytes,
+  type ModelFileCache,
+} from "@dawg/models";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ModelsStateSchema } from "../../shared/bridge.ts";
 import { MainToHostSchema } from "../../shared/engine-host-messages.ts";
@@ -8,7 +14,9 @@ import { MOCK_DEFAULT_MODEL_ID, MOCK_MODELS } from "../../shared/mock-models.ts"
 import { remoteServerId } from "./format.ts";
 import { NO_MODEL_MESSAGE, TRANSLATED_FIT_NOTE, TRANSLATED_MESSAGE } from "./manager.ts";
 import { createMockModelService } from "./mock.ts";
+import { modelFileContextPerSlot } from "./runtime.ts";
 import { answerHostMessage } from "./service.ts";
+import { ModelFileRecordSchema } from "./store.ts";
 import { GB, harness, M4_MAX, sha, testEntry, testHelperEntry } from "./test-fakes.ts";
 
 const small = testEntry("small-q4", { rank: 10, minMemoryGb: 24 });
@@ -723,6 +731,263 @@ describe("model files", () => {
     expect((await h.manager.addModelFile(async () => file))?.memoryWarning).toBeNull();
   });
 });
+
+describe("a model file's window from its header", () => {
+  /** An 8 GiB file laid out like Qwen3.8-27B: 64 KiB of cache a token, trained for 256K. */
+  const qwenLike: ModelFileCache = {
+    cacheBytesPerToken: 65_536,
+    trainedContext: 262_144,
+    weightsBytes: 8 * GB,
+  };
+  const BIG_MAC = { ...M4_MAX, memoryBytes: 128 * GB };
+  const dirs: string[] = [];
+  afterEach(async () => {
+    for (const dir of dirs.splice(0)) await rm(dir, { recursive: true, force: true });
+  });
+
+  /** A reader that answers `answers` in turn (the last one again after that) and counts calls. */
+  function reader(...answers: ModelFileCache[]) {
+    const calls: string[] = [];
+    return {
+      calls,
+      read: async (file: string) => {
+        calls.push(file);
+        return answers[Math.min(calls.length, answers.length) - 1] as ModelFileCache;
+      },
+    };
+  }
+
+  /** A data root holding a model file saved by 0.1.0: a record without a header. */
+  async function savedBy010(): Promise<{ dir: string; file: string; id: string }> {
+    const dir = await mkdtemp(path.join(tmpdir(), "dawg-models-010-"));
+    dirs.push(dir);
+    const file = path.join(dir, "old.gguf");
+    await writeFile(file, Buffer.concat([Buffer.from("GGUF"), Buffer.alloc(100)]));
+    const id = `file:${sha(file)}`;
+    await mkdir(path.join(dir, "dawg"), { recursive: true });
+    await writeFile(
+      path.join(dir, "dawg", "models.json"),
+      JSON.stringify({ files: [{ id, path: file, sizeBytes: 104 }] }),
+    );
+    return { dir, file, id };
+  }
+
+  it("sizes the window by this Mac's memory and saves what it read", async () => {
+    const r = reader(qwenLike);
+    const h = await setup({ hardware: BIG_MAC, readModelFile: r.read });
+    const file = path.join(h.dir, "qwen-like.gguf");
+    await writeFile(file, Buffer.concat([Buffer.from("GGUF"), Buffer.alloc(100)]));
+    const added = await h.manager.addModelFile(async () => file);
+    expect(added?.option.contextWindow).toBe(262_144);
+    expect(added?.option.description).toMatch(/256K context/);
+    expect(r.calls).toEqual([file]);
+    expect(h.logs).toContain(
+      `Read the header of ${file}: 64 KiB of cache per token, trained for 256K; 256K context per slot.`,
+    );
+    const saved = JSON.parse(await readFile(path.join(h.dataRoot, "models.json"), "utf8"));
+    const info = await stat(file);
+    expect(saved.files[0].header).toEqual({
+      sizeBytes: info.size,
+      mtimeMs: info.mtimeMs,
+      cacheBytesPerToken: 65_536,
+      trainedContext: 262_144,
+      weightsBytes: 8 * GB,
+    });
+
+    const answer = await h.manager.requestModel(null);
+    expect(answer.ok).toBe(true);
+    expect(h.runtimes[0]?.launch).toMatchObject({ modelPath: file, contextPerSlot: 262_144 });
+    // Unchanged since it was read: the load does not read it again.
+    expect(r.calls).toHaveLength(1);
+  });
+
+  it("keeps today's 32K on a 16 GB Mac and when the header says nothing for sure", async () => {
+    const small16 = await setup({
+      hardware: { ...M4_MAX, memoryBytes: 16 * GB },
+      readModelFile: reader(qwenLike).read,
+    });
+    const a = path.join(small16.dir, "a.gguf");
+    await writeFile(a, Buffer.concat([Buffer.from("GGUF"), Buffer.alloc(10)]));
+    expect((await small16.manager.addModelFile(async () => a))?.option.contextWindow).toBe(32_768);
+
+    const unknown = await setup({
+      hardware: BIG_MAC,
+      readModelFile: reader({ cacheBytesPerToken: null, trainedContext: null, weightsBytes: null })
+        .read,
+    });
+    const b = path.join(unknown.dir, "b.gguf");
+    await writeFile(b, Buffer.concat([Buffer.from("GGUF"), Buffer.alloc(10)]));
+    expect((await unknown.manager.addModelFile(async () => b))?.option.contextWindow).toBe(32_768);
+    expect(unknown.logs.some((line) => /its cache size is unknown/.test(line))).toBe(true);
+  });
+
+  it("takes the helper model's memory off first, as for catalog models", async () => {
+    const helper = testHelperEntry();
+    // A 36 GiB file, so memory and not a cap decides its window on 64 GB.
+    const bigFile = { ...qwenLike, weightsBytes: 36 * GB };
+    const h = await setup({ catalog: [...CATALOG, helper], readModelFile: reader(bigFile).read });
+    const file = path.join(h.dir, "big.gguf");
+    await writeFile(file, Buffer.concat([Buffer.from("GGUF"), Buffer.alloc(10)]));
+    const alone = (await h.manager.addModelFile(async () => file))?.option.contextWindow;
+    expect(alone).toBe(modelFileContextPerSlot(bigFile, 64 * GB));
+    await h.manager.download(helper.id);
+    const call = await vi.waitFor(() => {
+      const found = h.downloads.find((d) => d.entry.id === helper.id);
+      if (!found) throw new Error("not started");
+      return found;
+    });
+    await call.finish();
+    const beside = modelFileContextPerSlot(bigFile, 64 * GB, helperWorkingSetBytes(helper));
+    expect(beside).toBeLessThan(alone as number);
+    await vi.waitFor(async () => {
+      const option = (await h.manager.list()).find((o) => o.id === `file:${sha(file)}`);
+      expect(option?.contextWindow).toBe(beside);
+    });
+  });
+
+  it("reads a record saved by 0.1.0 after launch, then tells the list", async () => {
+    const { dir, id } = await savedBy010();
+    const r = reader(qwenLike);
+    const h = await setup({ dir, hardware: BIG_MAC, readModelFile: r.read });
+    await vi.waitFor(() => expect(h.modelsChanged()).toBeGreaterThan(0));
+    const option = (await h.manager.list()).find((o) => o.id === id);
+    expect(option?.contextWindow).toBe(262_144);
+    expect(r.calls).toHaveLength(1);
+    await vi.waitFor(async () => {
+      const saved = JSON.parse(await readFile(path.join(h.dataRoot, "models.json"), "utf8"));
+      expect(saved.files[0].header?.cacheBytesPerToken).toBe(65_536);
+    });
+  });
+
+  it("the load waits for a header still being read", async () => {
+    const { dir, id } = await savedBy010();
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const calls: string[] = [];
+    const h = await setup({
+      dir,
+      hardware: BIG_MAC,
+      readModelFile: async (file) => {
+        calls.push(file);
+        await gate;
+        return qwenLike;
+      },
+    });
+    await vi.waitFor(() => expect(calls).toHaveLength(1));
+    const answer = h.manager.requestModel(id);
+    // The load is held while the header is unread...
+    expect(await h.manager.status()).toMatchObject({ state: "stopped" });
+    expect(h.runtimes).toHaveLength(0);
+    release();
+    expect((await answer).ok).toBe(true);
+    // ...and launches with the window the header gives, not the 32K it would have without it.
+    expect(h.runtimes).toHaveLength(1);
+    expect(h.runtimes[0]?.launch.contextPerSlot).toBe(262_144);
+    // The launch's read and the load's were one.
+    expect(calls).toHaveLength(1);
+  });
+
+  it("quits without waiting on a header read that never ends", async () => {
+    const { dir } = await savedBy010();
+    const calls: string[] = [];
+    const h = await harness({
+      catalog: CATALOG,
+      dir,
+      readModelFile: (file) => {
+        calls.push(file);
+        return new Promise<ModelFileCache>(() => {});
+      },
+    });
+    await h.manager.init();
+    await vi.waitFor(() => expect(calls).toHaveLength(1));
+    await h.manager.dispose();
+  });
+
+  it("reads a file replaced at the same path again before loading it", async () => {
+    const smaller = { ...qwenLike, trainedContext: 65_536 };
+    const r = reader(qwenLike, smaller);
+    const h = await setup({ hardware: BIG_MAC, readModelFile: r.read });
+    const file = path.join(h.dir, "swapped.gguf");
+    await writeFile(file, Buffer.concat([Buffer.from("GGUF"), Buffer.alloc(10)]));
+    const id = (await h.manager.addModelFile(async () => file))?.option.id as string;
+    await writeFile(file, Buffer.concat([Buffer.from("GGUF"), Buffer.alloc(500)]));
+    const answer = await h.manager.requestModel(id);
+    expect(answer.ok).toBe(true);
+    expect(r.calls).toHaveLength(2);
+    expect(h.runtimes[0]?.launch.contextPerSlot).toBe(65_536);
+    const saved = JSON.parse(await readFile(path.join(h.dataRoot, "models.json"), "utf8"));
+    expect(saved.files[0]).toMatchObject({ sizeBytes: 504, header: { sizeBytes: 504 } });
+  });
+
+  it("reads a real header with the package's reader", async () => {
+    // One layer of K and V 512 wide (2 KiB a token), trained for 128K: the cap on 64 GB.
+    const h = await setup();
+    const file = path.join(h.dir, "real.gguf");
+    await writeFile(file, tinyGguf());
+    const added = await h.manager.addModelFile(async () => file);
+    expect(added?.option.contextWindow).toBe(131_072);
+    expect(h.logs).toContain(
+      `Read the header of ${file}: 2 KiB of cache per token, trained for 128K; 128K context per slot.`,
+    );
+  });
+
+  it("is a field 0.1.0 can read: its schema drops it", () => {
+    const record = {
+      id: "file:x",
+      path: "/m.gguf",
+      sizeBytes: 1,
+      header: {
+        sizeBytes: 1,
+        mtimeMs: 2.5,
+        cacheBytesPerToken: 2048,
+        trainedContext: null,
+        weightsBytes: 1,
+      },
+    };
+    const v010 = ModelFileRecordSchema.omit({ header: true });
+    expect(v010.parse(record)).toEqual({ id: "file:x", path: "/m.gguf", sizeBytes: 1 });
+    expect(ModelFileRecordSchema.parse(record)).toEqual(record);
+    // A header that does not parse is dropped, not the whole record.
+    expect(ModelFileRecordSchema.parse({ ...record, header: { sizeBytes: "x" } })).toEqual({
+      id: "file:x",
+      path: "/m.gguf",
+      sizeBytes: 1,
+    });
+  });
+});
+
+/** A GGUF header with one layer of attention: K and V 512 wide, trained for 131,072 tokens. */
+function tinyGguf(): Buffer {
+  const u32 = (n: number) => {
+    const b = Buffer.alloc(4);
+    b.writeUInt32LE(n);
+    return b;
+  };
+  const u64 = (n: number) => {
+    const b = Buffer.alloc(8);
+    b.writeBigUInt64LE(BigInt(n));
+    return b;
+  };
+  const text = (s: string) => Buffer.concat([u64(Buffer.byteLength(s)), Buffer.from(s)]);
+  const tensor = (name: string, dims: number[]) =>
+    Buffer.concat([text(name), u32(dims.length), ...dims.map(u64), u32(0), u64(0)]);
+  return Buffer.concat([
+    Buffer.from("GGUF"),
+    u32(3),
+    u64(2),
+    u64(2),
+    text("general.architecture"),
+    u32(8),
+    text("llama"),
+    text("llama.context_length"),
+    u32(4),
+    u32(131_072),
+    tensor("blk.0.attn_k.weight", [2048, 512]),
+    tensor("blk.0.attn_v.weight", [2048, 512]),
+  ]);
+}
 
 describe("servers", () => {
   const ROOT = "http://remote.test/v1";

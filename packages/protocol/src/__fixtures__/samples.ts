@@ -370,6 +370,7 @@ export const snapshot: SessionSnapshot = {
     },
   ],
   background: [backgroundTask],
+  contextPrefix: { systemPrompt: 2100, instructions: 640, tools: 8650 },
 };
 
 /** Where the sample hook comes from: a project's Claude Code settings. */
