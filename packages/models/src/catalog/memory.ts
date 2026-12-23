@@ -56,9 +56,19 @@ export function maxContextForMemory(
  * Sliding-window layers keep only their window and linear-attention layers keep a fixed-size
  * state; both are a few tens of MiB whatever the context, so they fall under the 2 GiB
  * overhead rather than here. Figures come from each model's config.json on Hugging Face,
- * read on 2026-11-20. A quantized cache (q8_0) would halve them; these assume none.
+ * read on 2026-11-20 unless the entry says otherwise. A quantized cache (q8_0) would halve
+ * them; these assume none.
  */
 export const CACHE_BYTES_PER_TOKEN: Readonly<Record<string, number>> = {
+  // Qwen3.5-4B and Qwen3.5-9B: 32 layers, one in four full attention (the rest Gated DeltaNet);
+  // 8 full × 4 KV heads × 256 dim × 2 × 2 B = 32,768 B. The 9B is wider but its attention is
+  // the same shape. Read from Qwen/Qwen3.5-4B and Qwen/Qwen3.5-9B config.json on 2026-12-23.
+  "unsloth/Qwen3.5-4B-GGUF": 8 * 4 * 256 * 2 * 2,
+  "unsloth/Qwen3.5-9B-GGUF": 8 * 4 * 256 * 2 * 2,
+  // Ornith-1.5-9B: Qwen3.5-9B further trained, with the same architecture;
+  // 8 full × 4 KV heads × 256 dim × 2 × 2 B = 32,768 B. Read from ornith-ai/Ornith-1.5-9B
+  // config.json on 2026-12-23.
+  "ornith-ai/Ornith-1.5-9B-GGUF": 8 * 4 * 256 * 2 * 2,
   // gpt-oss-20b: 24 layers alternating sliding (window 128) and full attention;
   // 12 full × 8 KV heads × 64 dim × 2 × 2 B = 24,576 B.
   "unsloth/gpt-oss-20b-GGUF": 12 * 8 * 64 * 2 * 2,

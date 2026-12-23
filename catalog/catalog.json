@@ -1,7 +1,72 @@
 {
   "schemaVersion": 1,
-  "version": 2,
+  "version": 3,
   "entries": [
+    {
+      "id": "qwen3.5-4b-q4",
+      "displayName": "Qwen3.5 4B (4-bit)",
+      "licence": {
+        "spdx": "Apache-2.0",
+        "url": "https://huggingface.co/Qwen/Qwen3.5-4B/blob/main/LICENSE"
+      },
+      "source": {
+        "repo": "unsloth/Qwen3.5-4B-GGUF",
+        "revision": "e87f176479d0855a907a41277aca2f8ee7a09523",
+        "file": "Qwen3.5-4B-IQ4_XS.gguf",
+        "sha256": "658a9e7e406deb06d0179755e3c14f6a82915a4be4962a2f92a64d948d2e572f",
+        "sizeBytes": 2477053088
+      },
+      "minMemoryBytes": 8589934592,
+      "context": { "default": 32768, "max": 262144 },
+      "capabilities": { "tools": true, "vision": false, "reasoning": true },
+      "profile": "qwen3.5",
+      "rank": 1
+    },
+    {
+      "id": "qwen3.5-9b-q4",
+      "displayName": "Qwen3.5 9B (4-bit)",
+      "licence": {
+        "spdx": "Apache-2.0",
+        "url": "https://huggingface.co/Qwen/Qwen3.5-9B/blob/main/LICENSE"
+      },
+      "source": {
+        "repo": "unsloth/Qwen3.5-9B-GGUF",
+        "revision": "3885219b6810b007914f3a7950a8d1b469d598a5",
+        "file": "Qwen3.5-9B-Q4_K_M.gguf",
+        "sha256": "03b74727a860a56338e042c4420bb3f04b2fec5734175f4cb9fa853daf52b7e8",
+        "sizeBytes": 5680522464
+      },
+      "projector": {
+        "file": "mmproj-F16.gguf",
+        "sha256": "f70dc3509053962b0d0d3ee8a7eacebf5d60aa560cad78254ae8698516ae029f",
+        "sizeBytes": 918166080
+      },
+      "minMemoryBytes": 17179869184,
+      "context": { "default": 65536, "max": 262144 },
+      "capabilities": { "tools": true, "vision": true, "reasoning": true },
+      "profile": "qwen3.5",
+      "rank": 4
+    },
+    {
+      "id": "ornith-1.5-9b-q5",
+      "displayName": "Ornith 1.5 9B (5-bit)",
+      "licence": {
+        "spdx": "MIT",
+        "url": "https://github.com/ornith-ai/Ornith-1/blob/main/LICENSE"
+      },
+      "source": {
+        "repo": "ornith-ai/Ornith-1.5-9B-GGUF",
+        "revision": "abdd624b12ebf020b767fff532ff44fe552b28c3",
+        "file": "Ornith-1.5-9B-Q5_K_M.gguf",
+        "sha256": "e4d9634a3b6546a5c00a8680568fe1125f6c98c704ee51ae52ba07650fb4247d",
+        "sizeBytes": 6642544576
+      },
+      "minMemoryBytes": 17179869184,
+      "context": { "default": 65536, "max": 262144 },
+      "capabilities": { "tools": true, "vision": false, "reasoning": true },
+      "profile": "ornith-1.5",
+      "rank": 5
+    },
     {
       "id": "gpt-oss-20b-q4",
       "displayName": "gpt-oss 20B (4-bit)",

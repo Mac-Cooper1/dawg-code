@@ -334,10 +334,42 @@ describe("the real catalog file", () => {
     expect(catalog.entries.length).toBeGreaterThan(0);
   });
 
-  test("has nothing below the 24 GB tier and no Intel entries", () => {
+  test("offers a model on every Apple silicon Mac, from 8 GB, and has no Intel entries", () => {
     for (const e of catalog.entries) {
-      expect(e.minMemoryBytes).toBeGreaterThanOrEqual(24 * GiB);
+      expect(e.minMemoryBytes).toBeGreaterThanOrEqual(8 * GiB);
       expect(e.chipClasses ?? []).not.toContain("intel");
+    }
+    for (const memory of [8, 16, 18, 24, 32, 36, 48, 64, 96, 128, 192, 256]) {
+      for (const chipClass of ["base", "pro", "max", "ultra"] as const) {
+        const profile: HardwareProfile = {
+          arch: "arm64",
+          chip: "test",
+          chipClass,
+          memoryBytes: memory * GiB,
+          performanceCores: 8,
+          freeDiskBytes: 0,
+          macosVersion: "15.0",
+        };
+        expect(recommend(profile, catalog).length, `${memory} GiB ${chipClass}`).toBeGreaterThan(0);
+      }
+    }
+  });
+
+  test("the 8 GB and 16 GB entries keep their whole default window, at least 32K, beside the utility slot", () => {
+    // On a small Mac every token of window counts, and the command-line tool warns below
+    // 32,768. The app gives a catalog model min(default, room − UTILITY_CONTEXT_RESERVE), so
+    // these entries must fit their default plus that reserve at their own minMemoryBytes.
+    const small = catalog.entries.filter((e) => e.minMemoryBytes < 24 * GiB);
+    expect(small.map((e) => e.id).sort()).toEqual([
+      "ornith-1.5-9b-q5",
+      "qwen3.5-4b-q4",
+      "qwen3.5-9b-q4",
+    ]);
+    for (const e of small) {
+      const perToken = CACHE_BYTES_PER_TOKEN[e.source.repo] as number;
+      const room = maxContextForMemory(entryWeightsBytes(e), perToken, e.minMemoryBytes);
+      expect(e.context.default, e.id).toBeGreaterThanOrEqual(32_768);
+      expect(room - UTILITY_CONTEXT_RESERVE, e.id).toBeGreaterThanOrEqual(e.context.default);
     }
   });
 
@@ -431,7 +463,9 @@ describe("the real catalog file", () => {
         },
         catalog,
       )[0]?.id;
-    expect(pick(16, "base")).toBeUndefined();
+    expect(pick(8, "base")).toBe("qwen3.5-4b-q4");
+    expect(pick(16, "base")).toBe("ornith-1.5-9b-q5");
+    expect(pick(18, "pro")).toBe("ornith-1.5-9b-q5");
     expect(pick(24, "pro")).toBe("gpt-oss-20b-q4");
     expect(pick(32, "max")).toBe("qwen3.8-27b-q4");
     expect(pick(32, "base")).toBe("qwen3.6-35b-a3b-q4");

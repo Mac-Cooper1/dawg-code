@@ -86,6 +86,20 @@ describe("model profiles", () => {
     });
     expect(getModelProfile("qwen3.6").sampling.temperature).toBe(0.6);
     expect(getModelProfile("qwen3.6").chatTemplateKwargs).toEqual({ preserve_thinking: true });
+    // Qwen3.5 (the 8 GB and 16 GB catalog models) and Ornith 1.5, built on it: the cards'
+    // settings for precise coding, and nothing to send to the template.
+    for (const id of ["qwen3.5", "ornith-1.5"]) {
+      expect(getModelProfile(id).sampling, id).toEqual({
+        temperature: 0.6,
+        topP: 0.95,
+        topK: 20,
+        minP: 0,
+        presencePenalty: 0,
+        repeatPenalty: 1.0,
+      });
+      expect(getModelProfile(id).chatTemplateKwargs, id).toBeNull();
+      expect(getModelProfile(id).parallelToolCalls, id).toBe(true);
+    }
     expect(getModelProfile("laguna-xs-2.1").chatTemplateKwargs).toEqual({ enable_thinking: true });
     // The harmony template renders one tool call per reply.
     expect(getModelProfile("gpt-oss").parallelToolCalls).toBe(false);

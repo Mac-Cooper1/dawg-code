@@ -10,6 +10,8 @@ import { getModelProfile, hasModelProfile, type ModelProfile } from "@dawg/engin
 const FAMILIES: [RegExp, string][] = [
   [/qwen3\.8/, "qwen3.8"],
   [/qwen3\.6/, "qwen3.6"],
+  [/qwen3\.5/, "qwen3.5"],
+  [/ornith[-_. ]?1\.5/, "ornith-1.5"],
   [/laguna[-_. ]?xs[-_. ]?2\.1/, "laguna-xs-2.1"],
   [/gpt-oss/, "gpt-oss"],
   // The catalog's helper model, which answers side requests (titles, page summaries).
