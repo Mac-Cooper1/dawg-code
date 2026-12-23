@@ -889,6 +889,22 @@ describe("a model file's window from its header", () => {
     expect(calls).toHaveLength(1);
   });
 
+  it("quits without waiting on a header read that never ends", async () => {
+    const { dir } = await savedBy010();
+    const calls: string[] = [];
+    const h = await harness({
+      catalog: CATALOG,
+      dir,
+      readModelFile: (file) => {
+        calls.push(file);
+        return new Promise<ModelFileCache>(() => {});
+      },
+    });
+    await h.manager.init();
+    await vi.waitFor(() => expect(calls).toHaveLength(1));
+    await h.manager.dispose();
+  });
+
   it("reads a file replaced at the same path again before loading it", async () => {
     const smaller = { ...qwenLike, trainedContext: 65_536 };
     const r = reader(qwenLike, smaller);

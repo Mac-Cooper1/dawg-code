@@ -51,8 +51,10 @@ Sliding-window and linear-attention layers keep a fixed-size state that the 2 Gi
 
 Model files added by hand get the same rule with the cost read from their GGUF header instead
 (`packages/models/src/gguf/`): every layer with `attn_k` and `attn_v` tensors counts in full
-(sliding-window layers too, which over-counts and is safe), layers without attention count
-nothing, and anything uncertain (multi-head latent attention, missing keys) leaves the file at 32K.
+(sliding-window layers too, which over-counts and is safe), layers without attention, or named
+recurrent by `attention.recurrent_layers` or `full_attention_interval` as llama.cpp decides it,
+count nothing, and anything uncertain (multi-head latent attention, missing keys) leaves the file
+at 32K.
 
 ## Helper models
 

@@ -109,6 +109,36 @@ describe("reading a GGUF header", () => {
     });
   });
 
+  it("keeps bool arrays as 0 and 1", async () => {
+    const header = await readGgufHeader(
+      await write(
+        ggufBytes({
+          metadata: [["flags", { type: "array", of: "bool", values: [true, false, true] }]],
+        }),
+      ),
+      { keepKey: () => true },
+    );
+    expect(header.metadata.get("flags")).toEqual([1, 0, 1]);
+  });
+
+  it("reads past an array element it cannot keep, and keeps its place", async () => {
+    const header = await readGgufHeader(
+      await write(
+        ggufBytes({
+          metadata: [
+            ["wide", { type: "array", of: "u64", values: [1n, 2n ** 60n, 3n] }],
+            ["after", u32(7)],
+          ],
+          tensors: [{ name: "t", dims: [4, 8] }],
+        }),
+      ),
+      keepAll,
+    );
+    expect(header.metadata.has("wide")).toBe(false);
+    expect(header.metadata.get("after")).toBe(7);
+    expect(header.tensors).toEqual([{ name: "t", dims: [4, 8] }]);
+  });
+
   it("steps over a tokenizer of hundreds of thousands of strings", async () => {
     const tokens = Array.from({ length: 200_000 }, (_, i) => `token-${i}`);
     const file = await write(

@@ -20,7 +20,7 @@ const MAX_SPLIT_PARTS = 1000;
 
 /** Keys the cost needs, under any architecture prefix (the prefix is checked once it is known). */
 const KEPT_KEY =
-  /^[^.]+\.(context_length|embedding_length|attention\.(head_count|head_count_kv|key_length|value_length|kv_lora_rank))$/;
+  /^[^.]+\.(context_length|embedding_length|block_count|nextn_predict_layers|full_attention_interval|attention\.(head_count|head_count_kv|key_length|value_length|kv_lora_rank|recurrent_layers))$/;
 /** A layer's attention weights: separate K and V, or one fused QKV. */
 const ATTENTION_TENSOR = /^blk\.(\d+)\.(attn_k|attn_v|attn_qkv)\.weight$/;
 /** Multi-head latent attention (DeepSeek's) caches a compressed latent, not K and V. */
@@ -56,8 +56,10 @@ export interface ModelFileCache extends GgufCacheCost {
  *   width, so it costs `(k + v) × 2` bytes per token.
  * - A layer with a fused `attn_qkv` takes its widths from metadata: `head_count_kv × key_length`
  *   and `head_count_kv × value_length`, the lengths defaulting to `embedding_length / head_count`.
- * - A layer with neither (a recurrent or linear-attention layer, such as Gated DeltaNet's) keeps
- *   a fixed-size state instead, which the rule's 2 GiB overhead covers: it costs nothing per token.
+ * - A layer with neither, or one the metadata names recurrent (see `recurrentLayers`), keeps a
+ *   fixed-size state instead, which the rule's 2 GiB overhead covers: it costs nothing per token,
+ *   whatever tensors it has. Gated DeltaNet layers carry an `attn_qkv` of their own, so only the
+ *   metadata can tell them from fused attention.
  *
  * Sliding-window layers have `attn_k` and `attn_v` too and are counted as if they cached the whole
  * window. That over-counts (gpt-oss by about 2×), which only makes the window smaller than it could
@@ -93,8 +95,10 @@ export function cacheCostFromHeader(
   }
   if (layers.size === 0) return unknown(trainedContext, "no layer has attention");
 
+  const recurrent = recurrentLayers(key);
   let total = 0;
   for (const [index, layer] of layers) {
+    if (recurrent(index)) continue;
     let width: number | null;
     if (layer.k || layer.v) {
       const k = layer.k?.dims[1];
@@ -110,6 +114,28 @@ export function cacheCostFromHeader(
     return unknown(trainedContext, "no layer keeps a cache");
   }
   return { cacheBytesPerToken: total, trainedContext };
+}
+
+/**
+ * Which layers are recurrent, decided from metadata as llama.cpp does for hybrid models
+ * (qwen35.cpp's load_arch_hparams):
+ * - `<arch>.attention.recurrent_layers`, one flag per layer (written as bools), wins when present;
+ * - otherwise `<arch>.full_attention_interval` F: layer i is recurrent when it is below
+ *   `block_count − nextn_predict_layers` and `(i + 1) % F != 0`.
+ * Without either, no layer is taken as recurrent and every attention tensor counts: an
+ * over-count, which is the safe side. Multi-token-prediction layers (from `block_count − nextn`
+ * up) are counted when they have attention tensors, though llama.cpp mostly keeps them out of the
+ * main cache: safe too.
+ */
+function recurrentLayers(key: (name: string) => GgufValue | undefined): (layer: number) => boolean {
+  const flags = key("attention.recurrent_layers");
+  if (Array.isArray(flags)) return (layer) => (flags[layer] ?? 0) !== 0;
+  const interval = positiveInt(key("full_attention_interval"));
+  const blocks = positiveInt(key("block_count"));
+  if (interval === null || blocks === null) return () => false;
+  const nextn = key("nextn_predict_layers");
+  const mtp = typeof nextn === "number" && Number.isSafeInteger(nextn) && nextn > 0 ? nextn : 0;
+  return (layer) => layer < blocks - mtp && (layer + 1) % interval !== 0;
 }
 
 /** K plus V width of a fused-QKV layer, from metadata; null when a key it needs is missing or odd. */

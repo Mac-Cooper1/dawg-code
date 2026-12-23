@@ -232,6 +232,8 @@ const ACTIVE_PHASES = new Set<DownloadState["phase"]>([
 ]);
 const ENDED_PHASES = new Set<DownloadState["phase"]>(["done", "failed", "cancelled"]);
 const LOCAL_KINDS = ["ollama", "lmstudio"] as const;
+/** How long quitting waits for model file headers still being read. */
+const HEADER_QUIT_WAIT_MS = 2000;
 /** How many times the end-to-end test hook asks its server before giving up (about 4 s in all). */
 const TEST_SERVER_TRIES = 5;
 const SERVER_NAMES: Record<"ollama" | "lmstudio", string> = {
@@ -347,7 +349,13 @@ export class ModelManager implements ModelService {
     if (this.disposed) return;
     this.disposed = true;
     if (this.ready) await this.ready.catch(() => {});
-    await this.headerRefresh;
+    // Header reads normally take a moment; one stuck on a stalled disk must not hold up quitting.
+    await Promise.race([
+      this.headerRefresh,
+      new Promise<void>((resolve) => {
+        setTimeout(resolve, HEADER_QUIT_WAIT_MS).unref?.();
+      }),
+    ]);
     this.scanAbort?.abort();
     if (this.pollTimer) clearInterval(this.pollTimer);
     if (this.emitTimer) clearTimeout(this.emitTimer);

@@ -28,6 +28,8 @@ const MAX_DIMS = 4;
 const CHUNK_BYTES = 1024 ** 2;
 /** Strings that are kept (keys, tensor names, kept values) are short; longer ones are stepped over. */
 const MAX_KEPT_STRING_BYTES = 64 * 1024;
+/** Strings, pairs or tensors stepped over between turns given to the event loop. */
+const STEPS_PER_YIELD = 16_384;
 /** Kept arrays are per-layer numbers: no model has this many layers. */
 const MAX_KEPT_ARRAY_LENGTH = 65_536;
 
@@ -135,6 +137,7 @@ async function parseHeader(reader: ChunkReader, options: GgufReadOptions): Promi
 
   const metadata = new Map<string, GgufValue>();
   for (let i = 0; i < pairCount; i++) {
+    await reader.breathe();
     const key = await reader.string(MAX_KEPT_STRING_BYTES);
     const type = await reader.u32();
     if (key !== null && keepKey(key)) {
@@ -147,6 +150,7 @@ async function parseHeader(reader: ChunkReader, options: GgufReadOptions): Promi
 
   const tensors: GgufTensorInfo[] = [];
   for (let i = 0; i < tensorCount; i++) {
+    await reader.breathe();
     const name = await reader.string(MAX_KEPT_STRING_BYTES);
     const nDims = await reader.u32();
     if (nDims > MAX_DIMS) throw new GgufError("malformed", `a tensor has ${nDims} dimensions`);
@@ -167,25 +171,28 @@ async function parseHeader(reader: ChunkReader, options: GgufReadOptions): Promi
 
 /**
  * Reads a value that was asked for. Numbers, booleans and strings are kept; arrays only when they
- * hold integers and are no longer than a per-layer table. Anything else is stepped over and
- * comes back undefined, as if the key were missing.
+ * hold integers or booleans (as 0 and 1) and are no longer than a per-layer table. Anything else
+ * is stepped over and comes back undefined, as if the key were missing.
  */
 async function readValue(reader: ChunkReader, type: number): Promise<GgufValue | undefined> {
   if (type === TYPE.STRING) return (await reader.string(MAX_KEPT_STRING_BYTES)) ?? undefined;
   if (type === TYPE.ARRAY) {
     const elementType = await reader.u32();
     const count = await arrayCount(reader, elementType);
-    if (!isInteger(elementType) || count > MAX_KEPT_ARRAY_LENGTH) {
+    if (!(isInteger(elementType) || elementType === TYPE.BOOL) || count > MAX_KEPT_ARRAY_LENGTH) {
       await skipElements(reader, elementType, count);
       return undefined;
     }
     const values: number[] = [];
+    let keepable = true;
+    // Every element is read, even after one that cannot be kept, so the reader keeps its place.
     for (let i = 0; i < count; i++) {
       const value = await readScalar(reader, elementType);
-      if (typeof value !== "number") return undefined;
-      values.push(value);
+      if (typeof value === "boolean") values.push(value ? 1 : 0);
+      else if (typeof value === "number") values.push(value);
+      else keepable = false;
     }
-    return values;
+    return keepable ? values : undefined;
   }
   return readScalar(reader, type);
 }
@@ -257,7 +264,10 @@ async function skipElements(
   count: number,
 ): Promise<void> {
   if (elementType === TYPE.STRING) {
-    for (let i = 0; i < count; i++) await reader.string(0);
+    for (let i = 0; i < count; i++) {
+      await reader.string(0);
+      await reader.breathe();
+    }
     return;
   }
   await reader.skip(count * (FIXED_SIZE[elementType] ?? 0));
@@ -296,6 +306,8 @@ class ChunkReader {
   private bufferLength = 0;
   /** The next byte to read. */
   private position = 0;
+  /** Steps since the event loop last had a turn. */
+  private steps = 0;
 
   constructor(handle: FileHandle, size: number) {
     this.handle = handle;
@@ -337,6 +349,18 @@ class ChunkReader {
     const start = this.position - this.bufferStart;
     this.position += length;
     return this.buffer.subarray(start, start + length);
+  }
+
+  /**
+   * Lets the event loop run every `STEPS_PER_YIELD` steps. Between 1 MiB reads every await is a
+   * microtask, so stepping over a large vocabulary would otherwise hold the app's main process
+   * for the whole scan.
+   */
+  async breathe(): Promise<void> {
+    this.steps += 1;
+    if (this.steps < STEPS_PER_YIELD) return;
+    this.steps = 0;
+    await new Promise<void>((resolve) => setImmediate(resolve));
   }
 
   async skip(length: number): Promise<void> {

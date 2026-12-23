@@ -10,6 +10,7 @@ import {
   str,
   type TestHeader,
   type TestTensor,
+  type TestValue,
   u32,
   u64,
 } from "./__fixtures__/gguf-builder.ts";
@@ -40,36 +41,65 @@ const smolLm2 = denseHeader({
 });
 
 /**
- * Qwen3.8-27B's layout: 64 layers, every fourth full attention with 4 KV heads of 256 (K and V
- * 1024 wide), the rest Gated DeltaNet with `ssm_*` tensors and no K or V.
+ * Qwen3.8-27B's layout, as llama.cpp's converter writes it (qwen35): 64 layers, every fourth
+ * full attention with 4 KV heads of 256 (K and V 1024 wide); the rest Gated DeltaNet, which carry
+ * an `attn_qkv` and `attn_gate` of their own beside their `ssm_*` tensors. `recurrence` says how
+ * the metadata names the recurrent layers: by interval (the converter's way), by a per-layer
+ * bool array, or not at all.
  */
-function qwen38(): TestHeader {
+function qwen38(
+  options: { recurrence?: "interval" | "flags" | "none"; nextn?: number } = {},
+): TestHeader {
+  const recurrence = options.recurrence ?? "interval";
+  const nextn = options.nextn ?? 0;
+  const blocks = 64 + nextn;
+  const isRecurrent = (i: number) => i < 64 && i % 4 !== 3;
   const tensors: TestTensor[] = [];
-  for (let i = 0; i < 64; i++) {
-    if (i % 4 === 3) {
+  for (let i = 0; i < blocks; i++) {
+    if (isRecurrent(i)) {
+      tensors.push(
+        { name: `blk.${i}.attn_qkv.weight`, dims: [5120, 10_240] },
+        { name: `blk.${i}.attn_gate.weight`, dims: [5120, 6144] },
+        { name: `blk.${i}.ssm_a`, dims: [48] },
+        { name: `blk.${i}.ssm_conv1d.weight`, dims: [4, 10_240] },
+      );
+    } else {
       tensors.push(
         { name: `blk.${i}.attn_q.weight`, dims: [5120, 12_288] },
         { name: `blk.${i}.attn_k.weight`, dims: [5120, 1024] },
         { name: `blk.${i}.attn_v.weight`, dims: [5120, 1024] },
       );
-    } else {
-      tensors.push(
-        { name: `blk.${i}.ssm_a`, dims: [48] },
-        { name: `blk.${i}.ssm_conv1d.weight`, dims: [4, 10_240] },
-        { name: `blk.${i}.attn_qkv.bias`, dims: [10_240] },
-      );
     }
   }
+  const recurrenceKeys: [string, TestValue][] =
+    recurrence === "interval"
+      ? [["qwen35.full_attention_interval", u32(4)]]
+      : recurrence === "flags"
+        ? [
+            [
+              "qwen35.attention.recurrent_layers",
+              {
+                type: "array",
+                of: "bool",
+                values: Array.from({ length: blocks }, (_, i) => isRecurrent(i)),
+              },
+            ],
+          ]
+        : [];
   return {
     metadata: [
-      ["general.architecture", str("qwen38")],
-      ["qwen38.block_count", u32(64)],
-      ["qwen38.context_length", u32(262_144)],
-      ["qwen38.embedding_length", u32(5120)],
-      ["qwen38.attention.head_count", u32(24)],
-      ["qwen38.attention.head_count_kv", u32(4)],
-      ["qwen38.attention.key_length", u32(256)],
-      ["qwen38.attention.value_length", u32(256)],
+      ["general.architecture", str("qwen35")],
+      ["qwen35.block_count", u32(blocks)],
+      ...(nextn > 0
+        ? ([["qwen35.nextn_predict_layers", u32(nextn)]] as [string, TestValue][])
+        : []),
+      ["qwen35.context_length", u32(262_144)],
+      ["qwen35.embedding_length", u32(5120)],
+      ["qwen35.attention.head_count", u32(24)],
+      ["qwen35.attention.head_count_kv", u32(4)],
+      ["qwen35.attention.key_length", u32(256)],
+      ["qwen35.attention.value_length", u32(256)],
+      ...recurrenceKeys,
     ],
     tensors,
   };
@@ -83,9 +113,27 @@ describe("a model file's cache cost", () => {
   });
 
   it("hybrid: only Qwen3.8-27B's attention layers count, as in the catalog's table", async () => {
+    // The recurrent layers' own attn_qkv is not attention: full_attention_interval says so.
     const result = await costOf(qwen38());
     expect(result).toMatchObject({ cacheBytesPerToken: 65_536, trainedContext: 262_144 });
     expect(result.cacheBytesPerToken).toBe(CACHE_BYTES_PER_TOKEN["unsloth/Qwen3.8-27B-GGUF"]);
+  });
+
+  it("hybrid: a per-layer recurrent_layers bool array names the recurrent layers", async () => {
+    expect((await costOf(qwen38({ recurrence: "flags" }))).cacheBytesPerToken).toBe(65_536);
+  });
+
+  it("hybrid: a multi-token-prediction layer past the interval's range still counts", async () => {
+    // block_count 65 with one nextn layer: layer 64 has K and V, 1024 + 1024 wide, and counts.
+    const result = await costOf(qwen38({ nextn: 1 }));
+    expect(result.cacheBytesPerToken).toBe(65_536 + 4096);
+  });
+
+  it("hybrid without any recurrence key: every attn_qkv counts as attention", async () => {
+    // 48 recurrent layers taken as fused attention, 4 × (256 + 256) × 2 B each, on top of the
+    // 16 real ones. A 4× over-count, and the safe fallback: the window comes out smaller, never
+    // too large.
+    expect((await costOf(qwen38({ recurrence: "none" }))).cacheBytesPerToken).toBe(262_144);
   });
 
   it("fused QKV: widths from head_count_kv and the default head length", async () => {
