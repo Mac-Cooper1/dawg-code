@@ -160,11 +160,11 @@ describe("dawg.importPreview", () => {
 
     await mkdir(at("big"));
     await writeFile(path.join(at("big"), "dawg.json"), " ".repeat(70 * 1024));
-    await expect(importPreview(store, at("big"))).rejects.toThrow(/larger than dawg-code/);
+    await expect(importPreview(store, at("big"))).rejects.toThrow(/larger than Dawg Code/);
 
     await mkdir(at("newer"));
     await writeFile(path.join(at("newer"), "dawg.json"), JSON.stringify({ v: 2, export: "dawg" }));
-    await expect(importPreview(store, at("newer"))).rejects.toThrow(/newer dawg-code/);
+    await expect(importPreview(store, at("newer"))).rejects.toThrow(/newer Dawg Code/);
 
     await mkdir(at("record"));
     await writeFile(

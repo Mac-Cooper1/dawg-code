@@ -172,7 +172,7 @@ jobs:
       - name: Check the signature and the notarization ticket
         if: needs.plan.outputs.signed == 'true'
         env:
-          APP: apps/desktop/dist/${{ matrix.arch == 'arm64' && 'mac-arm64' || 'mac' }}/dawg-code.app
+          APP: apps/desktop/dist/${{ matrix.arch == 'arm64' && 'mac-arm64' || 'mac' }}/Dawg Code.app
         run: |
           codesign --verify --deep --strict --verbose=2 "$APP"
           spctl --assess --type execute --verbose=2 "$APP"
@@ -180,7 +180,7 @@ jobs:
       - name: Test the packaged app
         working-directory: apps/desktop
         env:
-          DAWG_PACKAGED_APP: ${{ github.workspace }}/apps/desktop/dist/${{ matrix.arch == 'arm64' && 'mac-arm64' || 'mac' }}/dawg-code.app
+          DAWG_PACKAGED_APP: ${{ github.workspace }}/apps/desktop/dist/${{ matrix.arch == 'arm64' && 'mac-arm64' || 'mac' }}/Dawg Code.app
         run: pnpm exec playwright test e2e/packaged.spec.ts
       - uses: actions/upload-artifact@v7
         with:
@@ -276,7 +276,7 @@ jobs:
               echo "$TAG already has a draft: replacing its files and notes."
               gh api "repos/$GH_REPO/releases/generate-notes" -f tag_name="$TAG" --jq .body > "$RUNNER_TEMP/generated.md"
               { cat "$RUNNER_TEMP/notes.md"; echo; cat "$RUNNER_TEMP/generated.md"; } > "$RUNNER_TEMP/all-notes.md"
-              gh release edit "$TAG" --title "dawg-code $VERSION" --notes-file "$RUNNER_TEMP/all-notes.md" "$prerelease"
+              gh release edit "$TAG" --title "Dawg Code $VERSION" --notes-file "$RUNNER_TEMP/all-notes.md" "$prerelease"
               gh release upload "$TAG" --clobber release/dawg-code-* release/SHA256SUMS.txt
               ;;
             *)
@@ -284,7 +284,7 @@ jobs:
                 --draft \
                 "$prerelease" \
                 --verify-tag \
-                --title "dawg-code $VERSION" \
+                --title "Dawg Code $VERSION" \
                 --notes-file "$RUNNER_TEMP/notes.md" \
                 --generate-notes \
                 release/dawg-code-* release/SHA256SUMS.txt

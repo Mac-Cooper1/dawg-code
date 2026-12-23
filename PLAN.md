@@ -1,4 +1,4 @@
-# dawg-code — build plan
+# Dawg Code — build plan
 
 _Drafted 2026-11-20. Status on 2026-12-09: Phases 0 to 4 are built, and Phase 5 mostly is (each spec lists what is left). Release work waits on signing. Phase 6 was approved on 2026-12-14 and is being built._
 
@@ -104,7 +104,7 @@ Why A:
 
 ```mermaid
 flowchart LR
-  subgraph APP["dawg-code.app"]
+  subgraph APP["Dawg Code.app"]
     UI["UI: sidebar, chat, panes"]
     MAIN["Main process: windows, terminals, updater"]
     ENGINE["Engine: loop, tools, permissions, hooks, MCP, sessions"]

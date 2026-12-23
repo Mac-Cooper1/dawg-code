@@ -1085,7 +1085,7 @@ export interface ModelFooterView {
 
 export interface TitleBarView {
   sessionId: SessionId | null;
-  /** Session title, "New session", or "dawg-code" when nothing is selected. */
+  /** Session title, "New session", or "Dawg Code" when nothing is selected. */
   title: string;
   projectName: string | null;
   /** "worktree · split-cents" when the session runs in a worktree. */

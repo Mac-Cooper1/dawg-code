@@ -53,7 +53,7 @@ describe("the folder of the proxy's socket", () => {
     expect(folder.path).toBeNull();
   });
 
-  it("is a short one of dawg-code's own otherwise, the owner's alone, and TMPDIR is put back", async () => {
+  it("is a short one of Dawg Code's own otherwise, the owner's alone, and TMPDIR is put back", async () => {
     process.env.TMPDIR = deep;
     const folder = new SocketFolder();
     const used = await folder.during(async () => tmpdir());

@@ -324,7 +324,7 @@ describe("a job a dawg asks for (milestone 15)", () => {
       { kind: "folder", path: "/Users/me/notes", own: false } as const,
       "when something changes in ~/notes",
       ["Folder: /Users/me/notes"],
-      "while dawg-code is closed is not seen",
+      "while Dawg Code is closed is not seen",
     ],
     [
       "a command",
@@ -360,7 +360,7 @@ describe("a job a dawg asks for (milestone 15)", () => {
     },
   );
 
-  it("cannot be made as it stands with a name dawg-code refuses", () => {
+  it("cannot be made as it stands with a name Dawg Code refuses", () => {
     const blocked = request({
       ...job,
       dawgJob: {

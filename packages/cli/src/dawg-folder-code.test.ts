@@ -13,7 +13,7 @@ import { type Harness, startHarness } from "./__fixtures__/harness.ts";
 const SANDBOX = "The hooks, commands and subagents in Rex’s folder run in the same sandbox";
 const NEVER = "A dawg never uses this from its own folder, so approving it changes nothing.";
 const WHERE =
-  "dawg-code asks when you open a chat with Rex, in the app or with dawg dawgs chat rex at a terminal.";
+  "Dawg Code asks when you open a chat with Rex, in the app or with dawg dawgs chat rex at a terminal.";
 
 let h: Harness;
 let home: string;
@@ -69,7 +69,7 @@ describe("code in a dawg's folder, in a terminal", () => {
     const server = asked.slice(asked.indexOf("MCP server: local"));
     expect(server.split("\n").slice(0, 3).join("\n")).toContain(NEVER);
     expect(asked).not.toContain("Starts a program");
-    expect(asked).toContain("They stay off for this run; dawg-code asks again next time.");
+    expect(asked).toContain("They stay off for this run; Dawg Code asks again next time.");
     // The hook that was held back, and what the chat's commands say.
     const said = no.stdout + no.stderr;
     expect(said).toContain("/stamp runs commands from the files in Rex’s folder");
@@ -81,7 +81,7 @@ describe("code in a dawg's folder, in a terminal", () => {
     expect(said).not.toMatch(/the project's|this project|runs on your Mac/i);
 
     const yes = await chat("y\nHello\n");
-    expect(yes.stderr).toContain("Approved. dawg-code asks again if they change.");
+    expect(yes.stderr).toContain("Approved. Dawg Code asks again if they change.");
     const after = await chat("/agents\n");
     expect(after.stderr).not.toContain("Let them run?");
     // Approved, and its own server still never starts.

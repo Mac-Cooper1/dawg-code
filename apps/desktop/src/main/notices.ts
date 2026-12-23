@@ -1,5 +1,5 @@
 /**
- * dawg-code → "Third-party notices": the licences of everything the app ships, the file
+ * Dawg Code → "Third-party notices": the licences of everything the app ships, the file
  * scripts/generate-notices.ts writes when the app is packaged. Opened with the system's viewer
  * for text (TextEdit unless the person chose another), never from the network.
  *
@@ -52,7 +52,7 @@ export async function showThirdPartyNotices(deps: ShowNoticesDeps): Promise<stri
     deps.showMessage(
       "The third-party notices are not here.",
       deps.isPackaged
-        ? `${deps.file} is missing, so this copy of dawg-code is incomplete. Download it again.`
+        ? `${deps.file} is missing, so this copy of Dawg Code is incomplete. Download it again.`
         : "They are written when the app is packaged. To write them for this checkout, run " +
             "`pnpm --filter @dawg/desktop notices` from the repository.",
     );

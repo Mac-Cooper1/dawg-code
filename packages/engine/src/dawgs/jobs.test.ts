@@ -387,7 +387,7 @@ describe.each([
 
   describe("a crash, and two at once (review)", () => {
     it.each(["before", "after"] as const)(
-      "loses no run, and makes no second, when dawg-code dies just %s leaving it",
+      "loses no run, and makes no second, when Dawg Code dies just %s leaving it",
       async (when) => {
         h = await startRuns({ sandbox });
         await h.engine.runner.close();
@@ -582,7 +582,7 @@ describe.each([
     expect(kept?.nextFireAt).toBeGreaterThan(h.engine.runner.jobs.now());
   });
 
-  describe("a jobs file dawg-code cannot read (review)", () => {
+  describe("a jobs file Dawg Code cannot read (review)", () => {
     it("is never set aside for a new job, nor fires, nor empties", async () => {
       h = await startRuns({ sandbox });
       const rex = await h.make();

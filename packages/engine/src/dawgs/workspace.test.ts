@@ -165,10 +165,10 @@ describe("the list of copies", () => {
     expect(await readFile(h.of(rex, CLONES_FILE), "utf8")).toBe("{ not json");
   });
 
-  it("from a newer dawg-code is said to be so", async () => {
+  it("from a newer Dawg Code is said to be so", async () => {
     h = await startRuns();
     const rex = await h.make();
     await writeFile(h.of(rex, CLONES_FILE), JSON.stringify({ v: 2, clones: [] }));
-    expect((await h.engine.workspace.view(rex)).clonesProblem).toMatch(/newer dawg-code/);
+    expect((await h.engine.workspace.view(rex)).clonesProblem).toMatch(/newer Dawg Code/);
   });
 });

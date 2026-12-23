@@ -537,7 +537,7 @@ describe.each([
     },
   );
 
-  it("is not looked at in a dawg-code whose lookups are off", async () => {
+  it("is not looked at in a Dawg Code whose lookups are off", async () => {
     h = await startRuns({ sandbox });
     opened = true;
     const rex = await h.make();

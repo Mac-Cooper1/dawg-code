@@ -1,7 +1,7 @@
 /**
  * The words of handoffs in the app (Phase 6, milestone 6): the row in a chat, the first-handoff
  * card, the Tasks pane and the Dawgs settings page. Held to the same rule as ./words.ts by its
- * test: a dawg is called by its name, and the app is "dawg-code".
+ * test: a dawg is called by its name, and the app is "Dawg Code".
  */
 /** A dawg as the person is shown it: its name, and its handle where there is one. */
 type Named = { name: string; handle?: string | undefined };

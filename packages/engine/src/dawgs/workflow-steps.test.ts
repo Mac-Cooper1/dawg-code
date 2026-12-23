@@ -127,7 +127,7 @@ describe("a Workflow's step handed to a dawg", () => {
     laneFor(h, "scout", "scout", text("The launch is on 2 March."), text("Still 2 March."));
     laneFor(h, "biscuit", "biscuit", text("Tally launched."), text("Tally launched again."));
     h.mock.addLane("coding", {
-      match: { system: "You are dawg" },
+      match: { system: "You are Dawg Code" },
       replies: [
         toolCall("Workflow", { script: TWO_DAWGS }),
         text("Started."),
@@ -193,7 +193,7 @@ describe("a Workflow's step handed to a dawg", () => {
     const script = `export const meta = { name: 'typed', description: 'A dawg with a type.' }
 return await agent('Find it.', { dawg: 'scout', agentType: 'Explore' })`;
     h.mock.addLane("coding", {
-      match: { system: "You are dawg" },
+      match: { system: "You are Dawg Code" },
       replies: [toolCall("Workflow", { script }), text("Started."), text("Done.")],
     });
     const session = await h.engine.createSession({ cwd: h.project });
@@ -224,7 +224,7 @@ describe("a coding session's Workflow step to a dawg (review)", () => {
 return await agent('Find the date.', { dawg: 'scout' })`;
     laneFor(h, "scout", "scout", text("Should never run."));
     h.mock.addLane("coding", {
-      match: { system: "You are dawg" },
+      match: { system: "You are Dawg Code" },
       replies: [toolCall("Workflow", { script }), text("Started."), text("Done.")],
     });
     const session = await h.engine.createSession({ cwd: h.project, mode: "bypassPermissions" });
@@ -255,7 +255,7 @@ describe("a coding session's card for a step to a dawg (second look)", () => {
 return await agent('Find the ${what}.', { dawg: 'scout' })`;
     laneFor(h, "scout", "scout", text("2 March."), text("Lisbon."));
     h.mock.addLane("coding", {
-      match: { system: "You are dawg" },
+      match: { system: "You are Dawg Code" },
       replies: [
         toolCall("Workflow", { script: script("date") }),
         text("Started."),

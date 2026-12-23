@@ -72,7 +72,7 @@ describe.each(THEMES)("Restart to update (%s)", (theme) => {
     await userEvent.click(await screen.findByRole("button", BUTTON));
     const dialog = screen.getByRole("alertdialog", { name: "Restart to update now?" });
     expect(dialog).toHaveTextContent("2 sessions are working. Restarting stops them now.");
-    expect(dialog).toHaveTextContent("The update also installs by itself when you quit dawg-code.");
+    expect(dialog).toHaveTextContent("The update also installs by itself when you quit Dawg Code.");
     // Cancel has focus: Enter leaves things as they are.
     await userEvent.keyboard("{Enter}");
     expect(fake.restarts).toBe(0);

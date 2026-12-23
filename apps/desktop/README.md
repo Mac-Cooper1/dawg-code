@@ -1,6 +1,6 @@
 # @dawg/desktop
 
-The dawg-code app: Electron main process, a sandboxed React renderer, and an engine host that
+The Dawg Code app: Electron main process, a sandboxed React renderer, and an engine host that
 serves the engine protocol (`@dawg/protocol`). Spec: `docs/specs/phase-3-desktop-app.md`. The
 visual design was approved on 2026-11-22 (see "Visual design" in the spec).
 
@@ -44,7 +44,7 @@ the mock engine's playback (`1` is recorded timing, `Infinity` is instant).
 | `DAWG_TEST_SERVER_URL` | For end-to-end tests: an OpenAI-compatible server (such as `packages/mock-model`) added as a remote server without a key, its first model the default. The scan for existing models and the Ollama and LM Studio probes are skipped, so nothing slow runs at start |
 | `DAWG_TEST_SERVER_SLOTS` | `1`: sessions share the test server's slots as they share the bundled runtime's (one conversation slot), so they queue for it (`e2e/two-sessions.spec.ts`) |
 | `DAWG_MOCK_LONG_SESSION` | With `DAWG_ENGINE=mock`: adds a synthetic session of that many transcript items (100 to 50,000), "Ledger: a long day of work" in `~/code/ledger` (`src/mock-engine/long-session.ts`), for the performance tests |
-| `DAWG_MOCK_DAWGS` | With `DAWG_ENGINE=mock`: starts with a team of dawgs (Phase 6, `src/mock-engine/dawg-team.ts`): `five` is the approved mockup's (Rex, Scout, Biscuit, Moose, Juniper), `twenty` adds fifteen more, `unreadable` adds one that a newer dawg-code made. Unset, there are none, so the first visit shows |
+| `DAWG_MOCK_DAWGS` | With `DAWG_ENGINE=mock`: starts with a team of dawgs (Phase 6, `src/mock-engine/dawg-team.ts`): `five` is the approved mockup's (Rex, Scout, Biscuit, Moose, Juniper), `twenty` adds fifteen more, `unreadable` adds one that a newer Dawg Code made. Unset, there are none, so the first visit shows |
 | `DAWG_CATALOG` | A catalog file to use instead of the bundled `catalog/catalog.json` |
 | `DAWG_RUNTIME_BIN` | Another `llama-server` binary instead of `resources/runtime/<arch>/llama-server` |
 | `DAWG_RUNTIME_TESTS` | `1` also runs the tests that load a real model with the pinned runtime (`.cache/test-models`) |
@@ -108,7 +108,7 @@ Renderer (React, sandboxed) ──typed preload API──▶ Main ──▶ sett
 | `src/main/models` | The model manager: state, downloads, the bundled runtime, servers and their keys |
 | `src/main/web` | Settings → Web: the search service WebSearch uses. The choice (and a SearXNG address) is in `<data root>/web-search.json`, which the command line reads too; Brave Search and Tavily keys are encrypted with `safeStorage` in `<data root>/search-keys.json` and never sent back to a window. Main hands the engine host the service with its key in a `web-config` message (`shared/engine-host-messages.ts`) as soon as the host starts, before any window connects, and after every change; sessions opened from then on offer WebSearch when one is set. The page is `renderer/settings/WebPage.tsx`; WebFetch and WebSearch cards are `renderer/transcript/WebToolBodies.tsx` |
 | `src/main/workspace` | Git and files for the panes (changes, diffs, reverts, listing, saving, watching), limited to a session's directories, worktrees, and the file index behind `@` mentions (`file-index.ts`, ranked by `src/shared/fuzzy.ts`) |
-| `src/main/notifications.ts` | macOS notifications and the Dock badge; windows decide when to ask for sessions (`src/renderer/state/attention.ts`). Phase 6, milestone 13: a dawg's are raised by main from the engine host's word, window or none: the engine host watches the dawgs on a protocol connection of its own (`src/engine-host/dawg-attention.ts`) and posts `dawg-notice` and `dawg-attention` (`shared/engine-host-messages.ts`, words in `shared/dawg-notices.ts`: the dawg's name and dawg-code's words, never a prompt or a report). Main shows them under Settings → General's switch, not for a dawg muted from its row's menu (`mutedDawgs`), and adds the dawgs that need the person to the Dock badge; a click opens the dawg at its run (`notificationsOpenDawg`, or the window state when no window is open). Milestone 15: a job's run is named by its job ("Rex finished: Weekly dependency check"), never its prompt |
+| `src/main/notifications.ts` | macOS notifications and the Dock badge; windows decide when to ask for sessions (`src/renderer/state/attention.ts`). Phase 6, milestone 13: a dawg's are raised by main from the engine host's word, window or none: the engine host watches the dawgs on a protocol connection of its own (`src/engine-host/dawg-attention.ts`) and posts `dawg-notice` and `dawg-attention` (`shared/engine-host-messages.ts`, words in `shared/dawg-notices.ts`: the dawg's name and Dawg Code's words, never a prompt or a report). Main shows them under Settings → General's switch, not for a dawg muted from its row's menu (`mutedDawgs`), and adds the dawgs that need the person to the Dock badge; a click opens the dawg at its run (`notificationsOpenDawg`, or the window state when no window is open). Milestone 15: a job's run is named by its job ("Rex finished: Weekly dependency check"), never its prompt |
 | `src/main/away/` | Phase 6, milestone 16: dawgs at work while the person is away. `away.ts` decides what Quit does (to the menu bar, a question first, or out), when the menu bar item shows, when the Mac is held from idle sleep, and whether the battery holds new runs back; `leave.ts` is the order things stop in (the runs, then the models; nothing held while the Mac shuts down); `tray-menu.ts` and `tray-icon.ts` are the item's menu and its own drawing. `system.ts` is the one seam to macOS (`Tray`, `setLoginItemSettings`, `powerSaveBlocker`, `powerMonitor`): in a copy a test started it is a stand-in that records (`globalThis.__dawgAway`), by the same rule as updates, and a copy that is not packaged never becomes a login item. The four settings are the app's own (`keepDawgsWorking`, `openAtLogin`, `keepAwakeForRuns`, `pauseOnBattery`). The engine host says what work there is (`src/engine-host/dawg-away.ts`: `dawg-working`, `away-ask`, `away-state`). In the window: the Quit question (`dawgs/QuitQuestion.tsx`), Settings → Dawgs's "Working while you are away" (`settings/BackgroundWork.tsx`), and the offer made once at the first job, under its card in the chat (`dawgs/BackgroundOffer.tsx`, shown by `actions.offerBackgroundWork`). Every word is in `src/shared/away-words.ts`. `e2e/dawgs-away.spec.ts` runs it on the mock engine in both themes, `e2e/dawgs-away-real.spec.ts` on the real one beside `dawg dawgs host`; `e2e/app-nap.spec.ts` measures timers with no window (`DAWG_APP_NAP_MINUTES=5`) |
 | `src/main/terminal` | The person's shells (`node-pty`), batched to windows, with a backlog for reloads |
 | `src/engine-host` | The engine switch (`engine.ts`), the real engine (`real-engine.ts`) and its model provider |
@@ -147,7 +147,7 @@ keeps it outside the asar archive, with the bit set (see Packaging).
 
 ## Packaging
 
-`dawg-code.app` for macOS, unsigned for now, one app per architecture: Apple silicon (arm64) first,
+`Dawg Code.app` for macOS, unsigned for now, one app per architecture: Apple silicon (arm64) first,
 Intel (x64) best-effort. Run from this folder:
 
 | Command | What it builds |
@@ -168,7 +168,7 @@ PLAN.md's list), and runs electron-builder with `electron-builder.config.ts`. Th
 `version` in this folder's `package.json`; the bundle id is `APP_ID` in
 `electron-builder.config.ts`, and nowhere else.
 
-What is inside `dawg-code.app/Contents/Resources` (`packaging/bundle.ts` lists it, and checks
+What is inside `Dawg Code.app/Contents/Resources` (`packaging/bundle.ts` lists it, and checks
 every build after packing: each program is there, is built for the architecture and is
 executable, and every library `llama-server` loads is beside it):
 
@@ -179,7 +179,7 @@ executable, and every library `llama-server` loads is beside it):
 | `runtime/<arch>/` | `llama-server`, the libraries it loads (with their version links) and llama.cpp's licence |
 | `bin/darwin-<arch>/` | `rg` and ripgrep's licence files |
 | `catalog.json` | The model catalog |
-| `THIRD-PARTY-NOTICES.txt` | The licences of everything above, Electron and Chromium; dawg-code → Third-party notices opens a read-only copy (`src/main/notices.ts`) |
+| `THIRD-PARTY-NOTICES.txt` | The licences of everything above, Electron and Chromium; Dawg Code → Third-party notices opens a read-only copy (`src/main/notices.ts`) |
 
 Models are not bundled; they are downloaded on first run. The mock engine is compiled in but
 cannot be reached: a packaged app ignores `DAWG_ENGINE=mock`.
@@ -187,7 +187,7 @@ cannot be reached: a packaged app ignores `DAWG_ENGINE=mock`.
 `e2e/packaged.spec.ts` tests a built app. It is skipped unless `DAWG_PACKAGED_APP` names one:
 
 ```sh
-DAWG_PACKAGED_APP=$PWD/dist/mac/dawg-code.app corepack pnpm exec playwright test e2e/packaged.spec.ts
+DAWG_PACKAGED_APP="$PWD/dist/mac/Dawg Code.app" corepack pnpm exec playwright test e2e/packaged.spec.ts
 ```
 
 With a temporary home, data root and temporary folder, and no ripgrep on `PATH`, it checks that
@@ -212,7 +212,7 @@ Gatekeeper refuses it ("cannot be opened" or "is damaged"). To open it on your o
 copying it to Applications, clear the flag:
 
 ```sh
-xattr -dr com.apple.quarantine /Applications/dawg-code.app
+xattr -dr com.apple.quarantine "/Applications/Dawg Code.app"
 ```
 
 or try to open it once, then choose Open Anyway in System Settings → Privacy & Security.

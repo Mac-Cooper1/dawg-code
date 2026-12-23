@@ -142,7 +142,7 @@ describe("options", () => {
     const replaced = h.mock.messages(0)[0] as { role: string; content: string };
     expect(replaced.role).toBe("system");
     expect(replaced.content).toContain("You are a pirate.");
-    expect(replaced.content).not.toContain("You are dawg-code");
+    expect(replaced.content).not.toContain("You are Dawg Code");
 
     await collect(
       query({
@@ -153,7 +153,7 @@ describe("options", () => {
       }),
     );
     const appended = h.mock.messages(1)[0] as { role: string; content: string };
-    expect(appended.content).toContain("You are dawg-code");
+    expect(appended.content).toContain("You are Dawg Code");
     expect(appended.content.trimEnd().endsWith("Answer in French.")).toBe(true);
   });
 

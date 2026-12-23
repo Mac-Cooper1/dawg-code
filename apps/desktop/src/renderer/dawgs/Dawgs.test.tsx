@@ -405,7 +405,7 @@ describe.each(THEMES)("the Dawgs tab (%s)", (theme) => {
     const { user } = await dawgsWindow(theme, "unreadable");
     const card = within(main()).getByRole("article", { name: "Pepper" });
     expect(card).toHaveTextContent(
-      "Pepper was made by a newer dawg-code. Update dawg-code to use it.",
+      "Pepper was made by a newer Dawg Code. Update Dawg Code to use it.",
     );
     await user.click(within(sidebar()).getByRole("button", { name: "More for Pepper" }));
     expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Delete…"]);

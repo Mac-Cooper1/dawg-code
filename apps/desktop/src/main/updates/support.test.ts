@@ -9,10 +9,10 @@ import {
   updateSupport,
 } from "./support.ts";
 
-const BUNDLE = "/Applications/dawg-code.app";
+const BUNDLE = "/Applications/Dawg Code.app";
 
 const DEVELOPER_ID = [
-  "Executable=/Applications/dawg-code.app/Contents/MacOS/dawg-code",
+  "Executable=/Applications/Dawg Code.app/Contents/MacOS/Dawg Code",
   "Identifier=io.github.mac-cooper1.dawg-code",
   "Authority=Developer ID Application: Example Person (AB12CD34EF)",
   "Authority=Developer ID Certification Authority",
@@ -21,7 +21,7 @@ const DEVELOPER_ID = [
 ].join("\n");
 
 const AD_HOC = [
-  "Executable=/Users/you/Downloads/dawg-code.app/Contents/MacOS/dawg-code",
+  "Executable=/Users/you/Downloads/Dawg Code.app/Contents/MacOS/Dawg Code",
   "Signature=adhoc",
   "TeamIdentifier=not set",
 ].join("\n");
@@ -103,12 +103,12 @@ describe("signatures", () => {
 
   it("checks only an absolute .app path", async () => {
     const run = codesign(DEVELOPER_ID);
-    expect(await hasDeveloperIdSignature("dawg-code.app", run)).toBe(false);
+    expect(await hasDeveloperIdSignature("Dawg Code.app", run)).toBe(false);
     expect(await hasDeveloperIdSignature("/Applications/dawg-code", run)).toBe(false);
     expect(run).not.toHaveBeenCalled();
   });
 
   it("finds the bundle from the executable", () => {
-    expect(bundleOf("/Applications/dawg-code.app/Contents/MacOS/dawg-code")).toBe(BUNDLE);
+    expect(bundleOf("/Applications/Dawg Code.app/Contents/MacOS/Dawg Code")).toBe(BUNDLE);
   });
 });

@@ -41,7 +41,7 @@ Almost none of it is a new engine. A dawg's chat is an ordinary session with a d
 | home       | The dawg's own folder                                                                              |
 
 - Nothing a person sees calls a dawg a bot or an agent. Every string of the feature lives in one module, the starting roles included, and a test refuses both words there and in `dawg dawgs` help text. The existing words "subagent" and "Settings → Subagents" keep their meaning and stay on the coding side.
-- The app's own name is a risk: the docs and many messages call the app "dawg". In the Dawgs tab the app is "dawg-code", and a dawg is named, never "the dawg" where the app could be meant.
+- The app's own name is a risk: the docs and many messages call the app "dawg". In the Dawgs tab the app is "Dawg Code", and a dawg is named, never "the dawg" where the app could be meant.
 - In code and the protocol the names are `dawg.*`, `Dawg…` and `dawgs/`.
 
 ## Scope

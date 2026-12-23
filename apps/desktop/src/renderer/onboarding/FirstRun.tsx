@@ -94,7 +94,7 @@ export function FirstRun(props: FirstRunProps) {
               height={80}
               draggable={false}
             />
-            <span className={styles.word}>dawg-code</span>
+            <span className={styles.word}>Dawg Code</span>
           </div>
           {props.children}
         </div>

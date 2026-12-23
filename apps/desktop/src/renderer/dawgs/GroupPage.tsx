@@ -237,7 +237,7 @@ function GroupChat({ group: chat, sessionId }: { group: DawgGroup; sessionId: st
   );
   const roster = useAppStore((state) => state.dawgs.dawgs);
   const actions = useActions();
-  const speaker = useMemo(() => ({ name: chat.name, app: "dawg-code" }), [chat.name]);
+  const speaker = useMemo(() => ({ name: chat.name, app: "Dawg Code" }), [chat.name]);
   const words = useMemo(
     () => ({
       label: GROUP_WORDS.messageTo(chat.name),

@@ -217,7 +217,7 @@ describe("making a dawg", () => {
     const { dawgs } = await store.list();
     await writeFile(recordFile(dawgs[0]?.record.id ?? ""), "{");
     await mkdir(path.join(store.dir, "d-00000000"));
-    await expect(store.create(REX)).rejects.toThrow("There are 24 dawgs, the most dawg-code keeps");
+    await expect(store.create(REX)).rejects.toThrow("There are 24 dawgs, the most Dawg Code keeps");
     await store.delete("d-00000000");
     await store.create(REX);
     expect(new Set(await handles()).size).toBe(DAWG_LIMITS.dawgs - 1);
@@ -416,10 +416,10 @@ describe("finding a dawg", () => {
 
 describe("a record that cannot be used", () => {
   const cases: [string, string | ((raw: Record<string, unknown>) => unknown), string][] = [
-    ["made by a newer dawg-code", (raw) => ({ ...raw, v: 2, name: "Rex", mode: 7 }), "newer"],
+    ["made by a newer Dawg Code", (raw) => ({ ...raw, v: 2, name: "Rex", mode: 7 }), "newer"],
     ["not JSON", "{", "its dawg.json is not valid JSON"],
     ["empty", "", "its dawg.json is not valid JSON"],
-    ["not an object", "[1]", "its dawg.json does not hold what dawg-code writes there"],
+    ["not an object", "[1]", "its dawg.json does not hold what Dawg Code writes there"],
     ["with no version", ({ v: _v, ...raw }) => raw, "writes there (v)"],
     ["of version 1.5", (raw) => ({ ...raw, v: 1.5 }), "writes there (v)"],
     ["of another dawg", (raw) => ({ ...raw, id: "d-00000000" }), "belongs to another dawg"],
@@ -428,7 +428,7 @@ describe("a record that cannot be used", () => {
     ["with the handle all", (raw) => ({ ...raw, handle: "all" }), "writes there (handle)"],
     ["that bypasses", (raw) => ({ ...raw, mode: "bypassPermissions" }), "writes there (mode)"],
     ["with a rule that is no text", (raw) => ({ ...raw, rules: { allow: [1] } }), "there (rules)"],
-    ["too large", " ".repeat(MAX_RECORD_BYTES + 1), "is larger than dawg-code ever writes"],
+    ["too large", " ".repeat(MAX_RECORD_BYTES + 1), "is larger than Dawg Code ever writes"],
     ["nested without end", "[".repeat(200_000), "its dawg.json is not valid JSON"],
   ];
 
@@ -446,7 +446,7 @@ describe("a record that cannot be used", () => {
     const [bad] = unreadable;
     expect(bad).toMatchObject({ id: record.id, problem: words === "newer" ? "newer" : "broken" });
     expect(bad?.message).toContain(
-      words === "newer" ? "Rex was made by a newer dawg-code. Update dawg-code to use it." : words,
+      words === "newer" ? "Rex was made by a newer Dawg Code. Update Dawg Code to use it." : words,
     );
 
     for (const attempt of [
@@ -475,7 +475,7 @@ describe("a record that cannot be used", () => {
     await writeFile(recordFile(record.id), deep);
     expect(await names()).toEqual(["Rex"]);
     await expect(store.update(record.id, { role: "Cook" })).rejects.toThrow(
-      "Rex's dawg.json would be larger than dawg-code can read.",
+      "Rex's dawg.json would be larger than Dawg Code can read.",
     );
     expect(await readFile(recordFile(record.id), "utf8")).toBe(deep);
   });
@@ -517,7 +517,7 @@ describe("a record that cannot be used", () => {
     const elsewhere = path.join(root, "elsewhere");
     await mkdir(elsewhere);
     await symlink(elsewhere, store.dir);
-    const words = "The dawgs folder in dawg-code's data folder is a link, is not a folder";
+    const words = "The dawgs folder in Dawg Code's data folder is a link, is not a folder";
     await expect(store.list()).rejects.toThrow(words);
     await expect(store.create(REX)).rejects.toThrow(words);
     expect(await readdir(elsewhere)).toEqual([]);
@@ -629,10 +629,10 @@ describe("several processes", () => {
     );
     const impatient = new DawgStore({ dataRoot: root, lockWaitMs: 50 });
     await expect(impatient.create({ ...REX, name: "Max" })).rejects.toThrow(
-      "Another dawg-code is changing the dawgs. Try again.",
+      "Another Dawg Code is changing the dawgs. Try again.",
     );
     await expect(impatient.update(record.id, { role: "Cook" })).rejects.toThrow(
-      "Another dawg-code is changing the dawgs.",
+      "Another Dawg Code is changing the dawgs.",
     );
     expect((await snapshot(store.dir)).filter((line) => !line.startsWith("dawgs.lock"))).toEqual(
       before,

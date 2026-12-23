@@ -47,7 +47,7 @@ describe("a chord in a menu item", () => {
       dock: [item],
     });
     const options = {
-      appName: "dawg-code",
+      appName: "Dawg Code",
       isDev: false,
       platform: "darwin",
       model,

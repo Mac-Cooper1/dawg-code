@@ -39,7 +39,7 @@ const CARDS = [
     title: "Moose wants to run this when something changes in ~/notes",
     region: "The folder it watches",
     full: "/Users/you/notes",
-    reason: "What changes there while dawg-code is closed is not seen",
+    reason: "What changes there while Dawg Code is closed is not seen",
   },
   {
     what: "a command",
@@ -72,7 +72,7 @@ describe.each(THEMES)("jobs that start on an event (%s)", (theme) => {
     expect(fact(notes, "Mode")).toBe("Ask first");
     expect(within(notes).queryByText("Next", { selector: "dt" })).toBeNull();
     expect(notes).toHaveTextContent(
-      "To change what starts it, ask Biscuit in a chat. What changes while dawg-code is closed is not seen.",
+      "To change what starts it, ask Biscuit in a chat. What changes while Dawg Code is closed is not seen.",
     );
     // No editor for the event.
     for (const name of ["Run now", "Pause", "Delete…"]) {
@@ -88,7 +88,7 @@ describe.each(THEMES)("jobs that start on an event (%s)", (theme) => {
     expect(builds).toHaveTextContent(
       /The command keeps ending: it ended with exit code 1, 4 times in a row\./,
     );
-    expect(builds).not.toHaveTextContent("while dawg-code is closed");
+    expect(builds).not.toHaveTextContent("while Dawg Code is closed");
 
     const checks = await job("Checks before the release");
     expect(checks).toHaveTextContent("When the checks change on you/tally #12");

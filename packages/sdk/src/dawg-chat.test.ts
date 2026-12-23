@@ -70,7 +70,7 @@ it("starts no coding session in a dawg's folder, nor gives one a dawg's folder (
     const { messages, error } = await collect(query({ prompt: "Hi", options: h.options(asked) }));
     expect(messages).toEqual([]);
     expect(String(error)).toContain("is a dawg's folder");
-    expect(String(error)).toContain("dawg-code opens none there");
+    expect(String(error)).toContain("Dawg Code opens none there");
   }
   expect(h.mock.chatRequests).toHaveLength(0);
 }, 60_000);
@@ -101,7 +101,7 @@ async function rexChat(
 /** What the model was told, in its request `n` and before. */
 const told = (harness: Harness, n: number) => JSON.stringify(harness.mock.messages(n));
 const IN_A_CHAT =
-  "Only the person can answer this, in the dawg-code app or with `dawg dawgs chat` at a terminal.";
+  "Only the person can answer this, in the Dawg Code app or with `dawg dawgs chat` at a terminal.";
 /** Milestone 15: a job a dawg asks for. */
 const MORNING = {
   cron: "0 9 * * *",
@@ -110,7 +110,7 @@ const MORNING = {
   name: "Morning",
 };
 const IN_A_SESSION =
-  "Only the person can answer this, in the dawg-code app or with `dawg` at a terminal.";
+  "Only the person can answer this, in the Dawg Code app or with `dawg` at a terminal.";
 
 describe("a card only the person answers, in a program", () => {
   it("is refused at once for a dawg's proposal, and the turn goes on", async () => {

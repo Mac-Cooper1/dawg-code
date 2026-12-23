@@ -1,6 +1,6 @@
 # Security policy
 
-dawg-code runs a coding agent that edits files and runs commands on your Mac, and it reads configuration that can run code. We take reports about it seriously.
+Dawg Code runs a coding agent that edits files and runs commands on your Mac, and it reads configuration that can run code. We take reports about it seriously.
 
 ## Reporting a vulnerability
 
@@ -50,7 +50,7 @@ Until builds are signed and notarized, macOS cannot confirm who made them, and G
 
 Until then:
 
-- Download dawg-code only from this repository: the [releases page](https://github.com/Mac-Cooper1/dawg-code/releases), once a release is published, or the artifacts of this repository's CI.
+- Download Dawg Code only from this repository: the [releases page](https://github.com/Mac-Cooper1/dawg-code/releases), once a release is published, or the artifacts of this repository's CI.
 - Each release lists its files' SHA-256 sums in `SHA256SUMS.txt`. Compare yours before you open it:
 
   ```sh
@@ -59,6 +59,6 @@ Until then:
 
 ## Diagnostics and your data
 
-dawg-code has no telemetry and uploads nothing by itself. Logs and crash reports stay on your Mac. Before each line of the app's own log is written, dawg takes out the keys and tokens it knows how to find: Authorization headers, values under names such as `apiKey`, `client_secret` or `GITHUB_TOKEN`, OAuth values, private key blocks, keys of the shapes services hand out (`sk-…`, `ghp_…`, AWS key ids and others), and the keys you have stored in dawg. Prompt and file text becomes its length. Every log goes through that again when it is exported, and your home folder is written `~`. Export diagnostics writes a zip only where you choose. It includes a session's transcript, or crash reports (which can hold pieces of memory, such as prompt text or keys), only if you tick their boxes.
+Dawg Code has no telemetry and uploads nothing by itself. Logs and crash reports stay on your Mac. Before each line of the app's own log is written, dawg takes out the keys and tokens it knows how to find: Authorization headers, values under names such as `apiKey`, `client_secret` or `GITHUB_TOKEN`, OAuth values, private key blocks, keys of the shapes services hand out (`sk-…`, `ghp_…`, AWS key ids and others), and the keys you have stored in dawg. Prompt and file text becomes its length. Every log goes through that again when it is exported, and your home folder is written `~`. Export diagnostics writes a zip only where you choose. It includes a session's transcript, or crash reports (which can hold pieces of memory, such as prompt text or keys), only if you tick their boxes.
 
 Redaction finds known names and shapes; a secret in a form it does not know can still get through. A zip can also hold details you may not want to share, such as folder and project names and your Mac's hardware. Look through it before you attach it to a public issue. For a vulnerability, attach it to the private advisory instead.

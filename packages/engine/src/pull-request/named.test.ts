@@ -65,7 +65,7 @@ afterEach(async () => {
 });
 
 describe("a named pull request", () => {
-  it("is asked for by its repository and number, from dawg-code's own folder", async () => {
+  it("is asked for by its repository and number, from Dawg Code's own folder", async () => {
     const { deps, calls } = fake({ gh: { stdout: JSON.stringify(ANSWER) } });
     const answer = await lookUpNamed(WANTED, deps);
     expect(answer).toMatchObject({

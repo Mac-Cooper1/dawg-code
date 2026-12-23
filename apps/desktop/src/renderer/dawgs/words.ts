@@ -1,7 +1,7 @@
 /**
  * Every word of the Dawgs tab (Phase 6, milestone 4), in one place, so one test (words.test.ts)
  * holds all of it to the rule: a dawg is called by its name, or "a dawg", and the app is
- * "dawg-code". What the engine refuses, and the starting roles, are the engine's words.
+ * "Dawg Code". What the engine refuses, and the starting roles, are the engine's words.
  */
 import type { DawgDrawing, DawgMode, DawgState, SubagentColor } from "@dawg/protocol";
 
@@ -170,7 +170,7 @@ export const WORDS = {
   ownPicture: "Your picture",
   choosePicture: "Use a picture of your own…",
   chooseAnother: "Use another picture…",
-  pictureKinds: "That file is not a picture dawg-code can use. Choose a PNG or a JPEG.",
+  pictureKinds: "That file is not a picture Dawg Code can use. Choose a PNG or a JPEG.",
   pictureTooLarge: "That picture is too large. Choose one under 20 MB.",
   pictureBroken: "That picture could not be opened. Choose another.",
   pictureTooWide: "That picture is more than 8,192 pixels on a side. Choose a smaller one.",
@@ -200,7 +200,7 @@ export const WORDS = {
   overLimit: (name: string) =>
     `More than its limit: no run of ${name}’s starts until there is room, or you raise the limit.`,
   notWhole:
-    "More files than dawg-code counts in one look, so it counts as over its limit until there are fewer.",
+    "More files than Dawg Code counts in one look, so it counts as over its limit until there are fewer.",
   workspaceFailed: (name: string) => `${name}’s workspace could not be read`,
   files: "Files",
   filesNone: "Nothing in it yet.",
@@ -222,7 +222,7 @@ export const WORDS = {
   copyMadeFrom: (name: string, folder: string, when: string) =>
     `${name}’s own copy of ${folder}, made ${when}. Your repository is not touched until you bring a branch in.`,
   notYourFolder: (name: string) =>
-    `Do not run git in its folder yourself, or open it in a terminal, an editor or a coding session: git there would run what ${name} wrote in its settings, as you. dawg-code opens no session there.`,
+    `Do not run git in its folder yourself, or open it in a terminal, an editor or a coding session: git there would run what ${name} wrote in its settings, as you. Dawg Code opens no session there.`,
   leftOutTitle: "Code in this copy does not run",
   leftOutText: (name: string) =>
     `What would run code is left out of ${name}’s copy: it stays in the repository, on every branch, and none of it runs in its chats or runs.`,
@@ -270,7 +270,7 @@ export const WORDS = {
     `It arrives as ${as}, beside your branches. Nothing switches, your files stay as they are, and nothing from the copy runs.`,
   bringTitle: (branch: string, folder: string) => `Bring ${branch} into ${folder}?`,
   bringText: (name: string, as: string) =>
-    `dawg-code fetches it from ${name}’s copy into your repository, as ${as}. Your current branch, your files and your hooks are not touched, and nothing from the copy runs. Checking it out, building or testing it runs its code: look at its changes first.`,
+    `Dawg Code fetches it from ${name}’s copy into your repository, as ${as}. Your current branch, your files and your hooks are not touched, and nothing from the copy runs. Checking it out, building or testing it runs its code: look at its changes first.`,
   bringConfirm: "Bring the branch",
   bringing: "Bringing it in…",
   notBrought: "Not brought in",
@@ -358,7 +358,7 @@ export const WORDS = {
   takeBack: (what: string) => `Take back ${what}`,
   takesBack: (name: string) => `Taking a grant back stops ${name}’s running commands at once.`,
   terminalLaterText: (name: string) =>
-    `A terminal in ${name}’s folder will come in a later version of dawg-code.`,
+    `A terminal in ${name}’s folder will come in a later version of Dawg Code.`,
   deleteUnanswered: (name: string) =>
     `There was no answer about deleting ${name}, and it is still here. Try again in a moment.`,
   deleteUnknown: (name: string) =>

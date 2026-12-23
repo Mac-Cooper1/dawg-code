@@ -260,7 +260,7 @@ async function quitCompletely() {
   );
   page = await opened;
   watch(page);
-  return page.getByRole("alertdialog", { name: "Quit dawg-code completely?" });
+  return page.getByRole("alertdialog", { name: "Quit Dawg Code completely?" });
 }
 
 /** Answers Quit, and waits until the app and every process it started are gone. */
@@ -336,14 +336,14 @@ for (const theme of ["dark", "light"] as const) {
 
     test("after Quit, a message left in an inbox runs and reports, with no window", async () => {
       await openSettings();
-      await toggle("Keep dawgs working after dawg-code quits").click();
+      await toggle("Keep dawgs working after Dawg Code quits").click();
       await toggle("Pause on battery").click();
       await expect(toggle("Pause on battery")).not.toBeChecked();
       await expect.poll(heldBy).toBe("app");
       // A terminal's host refuses meanwhile, naming dawg-code.
       const refused = await dawg(["dawgs", "host", "--endpoint", serverUrl]).ended;
       expect(refused.code).toBe(1);
-      expect(refused.stderr).toMatch(/dawg-code runs the dawgs' work already \(process \d+ on /);
+      expect(refused.stderr).toMatch(/Dawg Code runs the dawgs' work already \(process \d+ on /);
 
       await app.evaluate(({ app: electronApp }) => electronApp.quit());
       await expect.poll(windows).toBe(0);
@@ -373,25 +373,25 @@ for (const theme of ["dark", "light"] as const) {
       expect(menu.slice(0, 2)).toEqual(["Working", "Rex"]);
       const asked = await quitCompletely();
       await expect(asked).toContainText(
-        "Rex is working on a run. It stops where it is, and no message waiting in an inbox runs until you open dawg-code again: one message waits, for Rex.",
+        "Rex is working on a run. It stops where it is, and no message waiting in an inbox runs until you open Dawg Code again: one message waits, for Rex.",
         { timeout: 30_000 },
       );
 
       await quitsWholly(asked);
       expect(await reportOf("kw-long")).toMatchObject({
         outcome: "stopped",
-        why: "dawg-code closed while it worked, so it stopped.",
+        why: "Dawg Code closed while it worked, so it stopped.",
       });
       expect(await reportOf("kw-later")).toBeNull();
       expect(await inbox()).toHaveLength(1);
       expect(await stat(lockFile()).catch(() => null)).toBeNull();
       // The runs stopped first, and main heard so before it stopped the models.
       expect(await readFile(path.join(dataRoot, "logs", "main.log"), "utf8")).toContain(
-        "The dawgs' runs have stopped: dawg-code is quitting.",
+        "The dawgs' runs have stopped: Dawg Code is quitting.",
       );
     });
 
-    test("a terminal's host does the work, and dawg-code says so until it takes it over", async () => {
+    test("a terminal's host does the work, and Dawg Code says so until it takes it over", async () => {
       const terminal = dawg(["dawgs", "host", "--endpoint", serverUrl]);
       host = terminal.child;
       await expect
@@ -446,7 +446,7 @@ for (const theme of ["dark", "light"] as const) {
       await expect.poll(busy, { timeout: 60_000 }).toBe(true);
       const asked = await quitCompletely();
       await expect(asked).toContainText(
-        "Rex is working on a run. It stops where it is, and no job runs until you open dawg-code again: two are set, for Rex.",
+        "Rex is working on a run. It stops where it is, and no job runs until you open Dawg Code again: two are set, for Rex.",
         { timeout: 30_000 },
       );
       await page.screenshot({
@@ -456,7 +456,7 @@ for (const theme of ["dark", "light"] as const) {
       await quitsWholly(asked);
       expect(await reportOf("kw-endless")).toMatchObject({
         outcome: "stopped",
-        why: "dawg-code closed while it worked, so it stopped.",
+        why: "Dawg Code closed while it worked, so it stopped.",
       });
       // Its time was counted as it fired: it runs again tomorrow, not at the next launch.
       const stopped = (await jobsOnDisk()).find(({ id }) => id === endless.id);
@@ -486,16 +486,16 @@ for (const theme of ["dark", "light"] as const) {
       // With nothing at work, quitting completely asks for the jobs alone.
       const asked = await quitCompletely();
       await expect(asked).toContainText(
-        "No job runs until you open dawg-code again: three are set, for Rex.",
+        "No job runs until you open Dawg Code again: three are set, for Rex.",
         { timeout: 30_000 },
       );
       await asked.getByRole("button", { name: "Cancel" }).click();
       await openSettings();
-      await toggle("Keep dawgs working after dawg-code quits").click();
-      await expect(toggle("Keep dawgs working after dawg-code quits")).not.toBeChecked();
+      await toggle("Keep dawgs working after Dawg Code quits").click();
+      await expect(toggle("Keep dawgs working after Dawg Code quits")).not.toBeChecked();
       await app.evaluate(({ app: electronApp }) => electronApp.quit());
-      const plain = page.getByRole("alertdialog", { name: "Quit dawg-code?" });
-      await expect(plain).toContainText("No job runs until you open dawg-code again:");
+      const plain = page.getByRole("alertdialog", { name: "Quit Dawg Code?" });
+      await expect(plain).toContainText("No job runs until you open Dawg Code again:");
       await expect(
         plain.getByRole("button", { name: "Keep them working in the menu bar" }),
       ).toBeVisible();

@@ -168,8 +168,8 @@ const ENDINGS: Ending[] = [
 ];
 
 describe.each([
-  { where: "while a dawg-code runs the dawgs' work", hosted: true },
-  { where: "with no dawg-code to run it", hosted: false },
+  { where: "while a Dawg Code runs the dawgs' work", hosted: true },
+  { where: "with no Dawg Code to run it", hosted: false },
 ])("$where", ({ hosted }) => {
   it.each(ENDINGS)(
     "prints a run that ended $outcome in each format, exit $code",
@@ -195,12 +195,12 @@ describe.each([
         expect(last?.report?.outcome, shown).toBe(ending.outcome);
         // Run here or by the other, and said so.
         expect(run.stderr()).toContain(
-          hosted ? "dawg-code runs it (process" : "Rex works on it here. Ctrl-C stops it.",
+          hosted ? "Dawg Code runs it (process" : "Rex works on it here. Ctrl-C stops it.",
         );
         if (hosted && ending.outcome === "needs-you") {
           // While it waited, where to answer it. A run here waits for nobody.
-          expect(run.stderr()).toContain("Rex needs you: allow something. Answer it in dawg-code");
-        } else expect(run.stderr()).not.toContain("Answer it in dawg-code");
+          expect(run.stderr()).toContain("Rex needs you: allow something. Answer it in Dawg Code");
+        } else expect(run.stderr()).not.toContain("Answer it in Dawg Code");
         const about = { outcome: ending.outcome, run: { runId: last?.runId } };
         if (format === "text") {
           expect(run.stdout()).toBe(ending.answer === "" ? "" : `${ending.answer}\n`);
@@ -249,7 +249,7 @@ describe.each([
 });
 
 describe("Ctrl-C while waiting", () => {
-  it("leaves the run of another dawg-code going", async () => {
+  it("leaves the run of another Dawg Code going", async () => {
     await start();
     await openHost();
     const { pacing, release: answer } = hold();
@@ -437,7 +437,7 @@ describe("Ctrl-C before anything has begun (review)", () => {
   });
 });
 
-describe("a dawg-code that has gone (review)", () => {
+describe("a Dawg Code that has gone (review)", () => {
   it("leaves a message nobody started to be taken back at Ctrl-C", async () => {
     await start();
     await openHost();
@@ -515,7 +515,7 @@ it("says when a run here left work for a teammate that nobody runs (review)", as
   const out = await runInProcess(h, ["dawgs", "send", "rex", "Have Scout look.", "--wait"]);
   expect(out).toMatchObject({ code: EXIT.ok, stdout: "Handed over.\n" });
   expect(out.stderr).toContain(
-    "Scout has work from Rex waiting in its inbox. It runs when dawg-code or dawg dawgs host next",
+    "Scout has work from Rex waiting in its inbox. It runs when Dawg Code or dawg dawgs host next",
   );
   expect(await desk.inbox.waiting(id)).toHaveLength(1);
   // Where somebody runs their work, there is nothing to say.
@@ -556,7 +556,7 @@ it("prints a value for a message that is gone, or may not run here after all (re
   expect(await desk.inbox.waiting(rex.id)).toHaveLength(1);
 });
 
-it("runs the message here when the dawg-code that would have run it closes first", async () => {
+it("runs the message here when the Dawg Code that would have run it closes first", async () => {
   await start();
   await openHost();
   // Its one place on the model is taken by another dawg's work, so this message waits.
@@ -570,7 +570,7 @@ it("runs the message here when the dawg-code that would have run it closes first
   await closeHost("SIGKILL");
   expect(await run.done, run.stderr()).toBe(EXIT.ok);
   expect(run.stdout()).toBe("Done here.\n");
-  expect(run.stderr()).toContain("dawg-code has closed.");
+  expect(run.stderr()).toContain("Dawg Code has closed.");
 });
 
 it("prints what a model wrote as text: no escape code, direction or hidden character", async () => {
@@ -621,7 +621,7 @@ describe("with dawg dawgs host in another terminal (milestone 16)", () => {
     expect(JSON.parse(run.stdout())).toMatchObject({
       outcome: "stopped",
       wait: "report",
-      why: "dawg-code closed while it worked, so it stopped.",
+      why: "Dawg Code closed while it worked, so it stopped.",
     });
     expect((await other.exited).code).toBe(EXIT.interrupted);
     expect(h.mock.chatRequests).toHaveLength(1);
@@ -836,7 +836,7 @@ describe("with the app open too (milestone 16)", () => {
     expect(run.stderr().split(held)).toHaveLength(2);
     run.signal("SIGINT");
     expect(await run.done).toBe(EXIT.interrupted);
-    expect(run.stderr()).toContain("still in Rex's inbox, and dawg-code runs it when it can");
+    expect(run.stderr()).toContain("still in Rex's inbox, and Dawg Code runs it when it can");
     expect(run.stderr()).not.toContain("The run goes on");
     expect(await desk.inbox.waiting(rex.id)).toHaveLength(1);
   });

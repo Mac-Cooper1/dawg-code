@@ -144,7 +144,7 @@ test("macOS's menus keep their roles around dawg's", async () => {
     })),
   );
   expect(menus.map((menu) => menu.label)).toEqual([
-    "dawg-code",
+    "Dawg Code",
     "File",
     "Edit",
     "View",

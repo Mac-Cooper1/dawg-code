@@ -700,7 +700,7 @@ describe("the second review", () => {
         line.includes("is past the first 100 notes"),
       );
       expect(pushed?.line).toBe(
-        `c${long}100.md is past the first 100 notes, so dawg-code no longer keeps its changes`,
+        `c${long}100.md is past the first 100 notes, so Dawg Code no longer keeps its changes`,
       );
     },
   );
@@ -780,7 +780,7 @@ describe("the second review", () => {
       expect(changes.map(({ line }) => line)).toEqual([
         "a-people.md changed",
         "100 notes were removed",
-        "a-people.md is past the first 100 notes, so dawg-code no longer keeps its changes",
+        "a-people.md is past the first 100 notes, so Dawg Code no longer keeps its changes",
         "100 notes are new",
         "a-people.md is new",
       ]);

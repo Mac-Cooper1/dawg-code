@@ -1,5 +1,5 @@
 /**
- * dawg-code → "Third-party notices": which file, and the read-only copy the system's viewer gets.
+ * Dawg Code → "Third-party notices": which file, and the read-only copy the system's viewer gets.
  */
 import { access, constants, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -35,8 +35,8 @@ function harness(file: string, isPackaged = true, openProblem = "") {
 
 describe("the notices file", () => {
   it("is beside app.asar when packaged, and in dist/stage in a checkout", () => {
-    expect(noticesFile(true, "/Applications/dawg-code.app/Contents/Resources", "/ignored")).toBe(
-      `/Applications/dawg-code.app/Contents/Resources/${NOTICES_FILE_NAME}`,
+    expect(noticesFile(true, "/Applications/Dawg Code.app/Contents/Resources", "/ignored")).toBe(
+      `/Applications/Dawg Code.app/Contents/Resources/${NOTICES_FILE_NAME}`,
     );
     expect(noticesFile(false, "/repo/apps/desktop/resources", "/repo/apps/desktop/out/main")).toBe(
       `/repo/apps/desktop/dist/stage/${NOTICES_FILE_NAME}`,

@@ -241,7 +241,7 @@ describe("what holds runs back (review)", () => {
     rexHome = h.of(rex, "home");
     await h.engine.runner.send(rex, "Tidy up.");
     await vi.waitFor(async () =>
-      expect((await stateOf(rex))?.stateDetail).toContain("more than dawg-code measures"),
+      expect((await stateOf(rex))?.stateDetail).toContain("more than Dawg Code measures"),
     );
     const said = (await stateOf(rex))?.stateDetail;
     for (let i = 0; i < 5; i += 1) {
@@ -276,7 +276,7 @@ describe("what holds runs back (review)", () => {
     expect(third - second).toBeGreaterThanOrEqual(200 - slack);
   });
 
-  it("says when another dawg-code holds a dawg's inbox, and how to free it", async () => {
+  it("says when another Dawg Code holds a dawg's inbox, and how to free it", async () => {
     h = await startRuns();
     const rex = await h.make();
     const inbox = h.of(rex, "inbox");
@@ -292,7 +292,7 @@ describe("what holds runs back (review)", () => {
     await h.engine.runner.send(rex, "When you can.");
     await vi.waitFor(async () =>
       expect((await stateOf(rex))?.stateDetail).toContain(
-        "Its messages are run by another dawg-code (process 4242 on another-mac)",
+        "Its messages are run by another Dawg Code (process 4242 on another-mac)",
       ),
     );
     expect((await stateOf(rex))?.stateDetail).toContain(path.join(inbox, "run.lock"));

@@ -154,7 +154,7 @@ describe("the menu model", () => {
       "—",
       "Check for updates…",
       "Export diagnostics…",
-      "dawg-code on GitHub",
+      "Dawg Code on GitHub",
     ]);
   });
 

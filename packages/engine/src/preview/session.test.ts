@@ -195,7 +195,7 @@ describe("preview tools through the host", () => {
     await cli.client.request("session.prompt", { sessionId: id, prompt: ask("Look") });
     await cli.waitFor(finished(id));
     const sentToModel = JSON.stringify(s.mock.chatRequests.at(-1)?.body);
-    expect(sentToModel).toContain("No dawg-code window is showing this session");
+    expect(sentToModel).toContain("No Dawg Code window is showing this session");
   });
 
   it("route a subagent's calls to its parent's page, labelled as its", async () => {

@@ -115,7 +115,7 @@ function harness(
 }
 
 describe("Quit, with Keep dawgs working on", () => {
-  it("closes the windows and hides the Dock icon, leaving dawg-code in the menu bar", async () => {
+  it("closes the windows and hides the Dock icon, leaving Dawg Code in the menu bar", async () => {
     const h = harness({ settings: { keepDawgsWorking: true }, work: AT_WORK });
     await h.away.start();
     expect(h.stubs.tray.shown).toBe(true);
@@ -139,7 +139,7 @@ describe("Quit, with Keep dawgs working on", () => {
       "Scout",
       "-",
       "Pause all dawgs",
-      "Open dawg-code",
+      "Open Dawg Code",
       "-",
       "Quit completely",
     ]);
@@ -477,7 +477,7 @@ describe("the menu bar item", () => {
     expect(h.stubs.tray.shown).toBe(false);
   });
 
-  it("opens a dawg, pauses and resumes all, and opens dawg-code", async () => {
+  it("opens a dawg, pauses and resumes all, and opens Dawg Code", async () => {
     const h = harness({ settings: { keepDawgsWorking: true }, work: AT_WORK });
     await h.away.start();
     await h.stubs.tray.click();
@@ -489,7 +489,7 @@ describe("the menu bar item", () => {
     expect(await h.stubs.tray.click()).toContain("Resume all dawgs");
     h.stubs.tray.choose("Resume all dawgs");
     expect(h.posted).toContainEqual({ type: "dawg-pause-all", on: false });
-    h.stubs.tray.choose("Open dawg-code");
+    h.stubs.tray.choose("Open Dawg Code");
     expect(h.calls.open).toHaveBeenCalled();
     // A heading is not a choice.
     expect(h.stubs.tray.choose("Working")).toBe(false);
@@ -513,7 +513,7 @@ describe("opening at login", () => {
     expect(h.stubs.loginItem.sets).toEqual([]);
   });
 
-  it("never keeps dawg-code from opening, whatever macOS answers", async () => {
+  it("never keeps Dawg Code from opening, whatever macOS answers", async () => {
     const h = harness({ settings: { keepDawgsWorking: true } });
     h.system.loginItem.isSet = () => {
       throw new Error("not now");

@@ -14,7 +14,7 @@
 import { isDawgFolder } from "@dawg/engine";
 
 /** Said where the app will not run a program in a dawg's folder. */
-export const IN_A_DAWG_FOLDER = "dawg-code runs no programs in a dawg's folder.";
+export const IN_A_DAWG_FOLDER = "Dawg Code runs no programs in a dawg's folder.";
 
 /**
  * Milestone 17 (review): said when a dawg's folder is chosen for a coding session, which would run

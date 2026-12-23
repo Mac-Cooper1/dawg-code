@@ -67,7 +67,7 @@ describe.each(THEMES)("a dawg's jobs (%s)", (theme) => {
       "true",
     );
     expect(main()).toHaveTextContent(
-      "Each one runs on its schedule, or when what it waits for happens, while dawg-code is open, even with no window. To make one, ask Rex in a chat: you approve each job, and see all it will do.",
+      "Each one runs on its schedule, or when what it waits for happens, while Dawg Code is open, even with no window. To make one, ask Rex in a chat: you approve each job, and see all it will do.",
     );
     const cards = await within(main()).findAllByRole("article", undefined, WAIT);
     expect(cards.map((one) => one.querySelector("h3")?.textContent)).toEqual([
@@ -95,7 +95,7 @@ describe.each(THEMES)("a dawg's jobs (%s)", (theme) => {
 
     // Missed three times, run once.
     expect(job("Morning summary")).toHaveTextContent(
-      /It was due 3 times while dawg-code was closed, the Mac asleep or on battery, or the dawgs paused; it ran once, (at|on) .*\d\d:\d\d\./,
+      /It was due 3 times while Dawg Code was closed, the Mac asleep or on battery, or the dawgs paused; it ran once, (at|on) .*\d\d:\d\d\./,
     );
     const paused = job("Release notes, first draft");
     expect(fact(paused, "Next")).toBe("Not while it is paused");
@@ -331,7 +331,7 @@ describe.each(THEMES)("the card on which a job is made (%s)", (theme) => {
       "Check Tally’s dependencies for new versions. Say which ones matter before the next release, and why. Write what you found in checks/, one file a week.",
     );
     expect(asked).toHaveTextContent(
-      "It runs as Moose, in its own folder and under its own limits, with nobody watching, while dawg-code is open.",
+      "It runs as Moose, in its own folder and under its own limits, with nobody watching, while Dawg Code is open.",
     );
     expect(asked).toHaveTextContent(
       "Every job is asked for like this, once. No rule, mode or setting makes one.",
@@ -406,7 +406,7 @@ describe.each(THEMES)("the card on which a job is made (%s)", (theme) => {
     expect(shown).toHaveTextContent("Two things you may want with them, both off now:");
     expect(store.getState().settings.awayOfferMade).toBe(true);
     await user.click(
-      within(shown).getByRole("switch", { name: "Keep dawgs working after dawg-code quits" }),
+      within(shown).getByRole("switch", { name: "Keep dawgs working after Dawg Code quits" }),
     );
     await waitFor(() => expect(store.getState().settings.keepDawgsWorking).toBe(true));
     await user.click(within(shown).getByRole("button", { name: "Done" }));
@@ -532,7 +532,7 @@ describe.each(THEMES)("the card on which a job is made (%s)", (theme) => {
       await user.type(field, "61 * * * *{Enter}");
       await waitFor(() =>
         expect(within(inbox).getByRole("alert")).toHaveTextContent(
-          "This is not a schedule dawg-code can read.",
+          "This is not a schedule Dawg Code can read.",
         ),
       );
       expect(field).toHaveValue("61 * * * *");

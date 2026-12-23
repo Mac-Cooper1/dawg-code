@@ -270,7 +270,7 @@ export async function bringIn(
     const made = await personsGit(repository, [
       "update-ref",
       "-m",
-      `dawg-code: brought in from @${handle}'s copy (${branch})`,
+      `Dawg Code: brought in from @${handle}'s copy (${branch})`,
       ref,
       commit,
       "",

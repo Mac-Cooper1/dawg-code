@@ -80,8 +80,8 @@ describe("the layout", () => {
       spawnHelper: "app.asar.unpacked/node_modules/node-pty/prebuilds/darwin-arm64/spawn-helper",
       notices: "THIRD-PARTY-NOTICES.txt",
     });
-    expect(resourcesOf("/Applications/dawg-code.app")).toBe(
-      "/Applications/dawg-code.app/Contents/Resources",
+    expect(resourcesOf("/Applications/Dawg Code.app")).toBe(
+      "/Applications/Dawg Code.app/Contents/Resources",
     );
     expect(isPackageArch("x64")).toBe(true);
     expect(isPackageArch("ia32")).toBe(false);

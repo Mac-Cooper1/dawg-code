@@ -130,7 +130,7 @@ describe("the Agent tool in the foreground", () => {
       messages: { role: string; content: unknown }[];
       tools: { function: { name: string } }[];
     };
-    expect(String(body.messages[0]?.content)).toContain("You are a dawg-code subagent");
+    expect(String(body.messages[0]?.content)).toContain("You are a Dawg Code subagent");
     const tools = body.tools.map((t) => t.function.name);
     expect(tools).toContain("Read");
     expect(tools).toContain("Grep");

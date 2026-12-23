@@ -84,7 +84,7 @@ describe("the work while the person is away, on the team alone", () => {
     expect(state.pauseAll).toBe(false);
   });
 
-  it("counts the jobs that run while dawg-code is open, never a paused one (milestone 15)", async () => {
+  it("counts the jobs that run while Dawg Code is open, never a paused one (milestone 15)", async () => {
     const { engine, sent } = start();
     await away?.ready;
     const rex = { dawgId: ALONE_IDS.rex, name: "Rex" };

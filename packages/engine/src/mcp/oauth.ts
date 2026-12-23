@@ -386,7 +386,7 @@ export class McpAuth {
   #provider(target: McpAuthTarget, flow: Flow | null): OAuthClientProvider {
     const state = this.#state(target);
     const pinned = target.oauth?.clientId ?? null;
-    const clientName = this.#options.clientName ?? "dawg-code";
+    const clientName = this.#options.clientName ?? "Dawg Code";
     const credentials = () => state.credentials ?? {};
     const redirectUrl = (): string => {
       if (flow !== null) return flow.redirectUrl;

@@ -77,7 +77,7 @@ describe.each(THEMES)("GeneralPage (%s)", (theme) => {
     const notify = screen.getByRole("switch", { name: NOTIFY });
     expect(notify).toBeChecked();
     expect(notify).toHaveAccessibleDescription(
-      "Only while dawg-code is in the background. Click one to open its session or dawg.",
+      "Only while Dawg Code is in the background. Click one to open its session or dawg.",
     );
     const badge = screen.getByRole("switch", { name: BADGE });
     expect(badge).not.toBeChecked();

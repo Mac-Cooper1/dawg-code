@@ -1,9 +1,9 @@
 /**
- * The packaged app end to end: a dawg-code.app built by `pnpm --filter @dawg/desktop package`
+ * The packaged app end to end: a Dawg Code.app built by `pnpm --filter @dawg/desktop package`
  * (packaging/package.ts), launched as it ships, through Playwright's Electron support. Runs only
  * when DAWG_PACKAGED_APP names the .app, for example
  *
- *   DAWG_PACKAGED_APP=$PWD/dist/mac/dawg-code.app pnpm exec playwright test e2e/packaged.spec.ts
+ *   DAWG_PACKAGED_APP="$PWD/dist/mac/Dawg Code.app" pnpm exec playwright test e2e/packaged.spec.ts
  *
  * and is skipped otherwise (the other specs drive the unpacked build in out/).
  *
@@ -58,7 +58,7 @@ const mockCli = path.join(repoRoot, "packages", "mock-model", "src", "cli.ts");
 
 const packagedApp = process.env.DAWG_PACKAGED_APP?.trim() ?? "";
 const resources = path.join(packagedApp, "Contents", "Resources");
-const executable = path.join(packagedApp, "Contents", "MacOS", "dawg-code");
+const executable = path.join(packagedApp, "Contents", "MacOS", "Dawg Code");
 
 const MARKER = "packaged-needle-4217";
 const ANSWER = "The bundled programs all answered.";
@@ -101,7 +101,7 @@ let realHomeBefore: Map<string, string>;
 test.describe.configure({ mode: "serial" });
 test.skip(
   packagedApp === "",
-  "Set DAWG_PACKAGED_APP to a built dawg-code.app (pnpm --filter @dawg/desktop package).",
+  "Set DAWG_PACKAGED_APP to a built Dawg Code.app (pnpm --filter @dawg/desktop package).",
 );
 
 /**
@@ -160,22 +160,24 @@ async function forgetPreferencesThisRunMade(): Promise<void> {
   throw new Error(`${file} keeps coming back`);
 }
 
-/** Where an app called dawg-code with this bundle id keeps things in a home, if it does. */
+/** Where the app, by its name, its profile's (`dawg-code`) or this bundle id keeps things in a home, if it does. */
 function realHomeCandidates(): string[] {
   const library = path.join(realHome, "Library");
   return [
     path.join(realHome, ".dawg"),
     path.join(realHome, ".claude"),
     path.join(realHome, ".claude.json"),
-    ...["dawg-code", appId, "Electron"].map((name) =>
+    ...["Dawg Code", "dawg-code", appId, "Electron"].map((name) =>
       path.join(library, "Application Support", name),
     ),
-    ...["dawg-code", appId, `${appId}.ShipIt`].map((name) => path.join(library, "Caches", name)),
+    ...["Dawg Code", "dawg-code", appId, `${appId}.ShipIt`].map((name) =>
+      path.join(library, "Caches", name),
+    ),
     preferencesFile(),
     path.join(library, "Saved Application State", `${appId}.savedState`),
     path.join(library, "HTTPStorages", appId),
     path.join(library, "WebKit", appId),
-    path.join(library, "Logs", "dawg-code"),
+    path.join(library, "Logs", "Dawg Code"),
     // Where the notices copy would go if the app ignored TMPDIR.
     path.join(systemTemp, "dawg-code-notices"),
   ];
@@ -714,9 +716,9 @@ test("quitting asks about the job, and leaves nothing running", async () => {
   // Main, the engine host and the page at least.
   expect(before.length).toBeGreaterThan(2);
   await app.evaluate(({ app: electronApp }) => electronApp.quit());
-  const asked = page.getByRole("alertdialog", { name: "Quit dawg-code?" });
+  const asked = page.getByRole("alertdialog", { name: "Quit Dawg Code?" });
   await expect(asked).toContainText(
-    "No job runs until you open dawg-code again: one is set, for Rex.",
+    "No job runs until you open Dawg Code again: one is set, for Rex.",
     { timeout: 30_000 },
   );
   const closed = app.waitForEvent("close");

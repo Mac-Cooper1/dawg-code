@@ -30,7 +30,7 @@ describe("local crash reports", () => {
     expect(calls).toEqual([
       "setAppLogsPath /Users/me/.dawg/logs",
       "setPath crashDumps /Users/me/.dawg/crashes",
-      `start ${JSON.stringify({ productName: "dawg-code", uploadToServer: false })}`,
+      `start ${JSON.stringify({ productName: "Dawg Code", uploadToServer: false })}`,
     ]);
     expect(crashDumpsDir("/Users/me/.dawg")).toBe("/Users/me/.dawg/crashes");
     expect(logged).toEqual([]);

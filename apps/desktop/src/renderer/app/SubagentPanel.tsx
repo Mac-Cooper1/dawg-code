@@ -111,7 +111,7 @@ const ignore = () => {};
 function TeammateSpeaker({ name, children }: { name: string | null; children: ReactNode }) {
   if (name === null) return children;
   return (
-    <SpeakerContext.Provider value={{ name, app: "dawg-code" }}>{children}</SpeakerContext.Provider>
+    <SpeakerContext.Provider value={{ name, app: "Dawg Code" }}>{children}</SpeakerContext.Provider>
   );
 }
 

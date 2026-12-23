@@ -96,7 +96,7 @@ describe.each(THEMES)("Settings → Dawgs, milestone 13 (%s)", (theme) => {
     expect(room).toHaveValue("10");
     expect(api.setDawgDefaults).toHaveBeenCalledTimes(1);
     // The background-work settings are milestone 16's: not here yet.
-    expect(screen.queryByText(/after dawg-code quits/)).toBeNull();
+    expect(screen.queryByText(/after Dawg Code quits/)).toBeNull();
     expect(
       within(document.body).getByText(/tokens the model already holds are free/),
     ).toBeVisible();

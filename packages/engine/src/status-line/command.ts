@@ -13,10 +13,10 @@ export function statusLinePrompt(request: string): string {
       ? "the model, the working directory's name and the share of the context window in use"
       : request.trim();
   return [
-    `Set up a status line for dawg-code that shows ${wanted}.`,
+    `Set up a status line for Dawg Code that shows ${wanted}.`,
     "",
     "- Write the script to ~/.dawg/statusline.sh and make it executable. Never write under any .claude folder.",
-    "- dawg-code runs it after each reply and passes the session as JSON on standard input: model.display_name, workspace.current_dir, workspace.project_dir, context_window.used_percentage (null before the first reply), context_window.context_window_size, output_style.name, session_id and more. Read fields with jq when it is installed, with a fallback for null or missing values.",
+    "- Dawg Code runs it after each reply and passes the session as JSON on standard input: model.display_name, workspace.current_dir, workspace.project_dir, context_window.used_percentage (null before the first reply), context_window.context_window_size, output_style.name, session_id and more. Read fields with jq when it is installed, with a fallback for null or missing values.",
     "- Print one short line (several lines are allowed). ANSI colours are fine. Keep it fast: it is stopped after 5 seconds.",
     '- Then set "statusLine": {"type": "command", "command": "~/.dawg/statusline.sh"} in ~/.dawg/settings.json, keeping everything else in that file.',
     "- Test the script with a sample JSON input before you finish, and say what it shows.",

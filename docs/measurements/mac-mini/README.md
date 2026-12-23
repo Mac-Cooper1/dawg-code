@@ -35,7 +35,7 @@ Numbers for the dawgs design: what helper slots cost in memory, and what a chang
 
 ## Method
 
-- dawg-code at `1cac109`, llama-server b12359 from `scripts/fetch-runtime.ts`.
+- Dawg Code at `1cac109`, llama-server b12359 from `scripts/fetch-runtime.ts`.
 - Model: `Huihui-Qwen3.8-27B-abliterated-UD-IQ2_S.gguf` (8,034 MiB), already on this Mac. It is not a catalog file. No vision projector was loaded.
 - Arguments from `buildLaunchArgs` and `twoSlotLayout`, with the values of `CACHE_SETTINGS`. `-lv 4` was added for more logging.
 - **The window is 32k, not 64k.** That is `MODEL_FILE_CONTEXT`, what the app gives a file loaded by hand, so "today's layout" here is `-c 40960 -np 2`.
@@ -58,7 +58,7 @@ Numbers for the dawgs design: what helper slots cost in memory, and what a chang
 
 Prefixes A and B alternate on slot 0, each time with 200 new tokens. Times are from sending the request, restore included, to the first token.
 
-| Prefix | dawg-code's settings (`--cache-ram 4096`) | `--cache-ram 0` | Saved and restored from disk |
+| Prefix | Dawg Code's settings (`--cache-ram 4096`) | `--cache-ram 0` | Saved and restored from disk |
 | --- | --- | --- | --- |
 | 5,000 | 9.2 s | 87.8 s | 4.2 s |
 | 10,000 | 10.4 s | 177.1 s | 4.6 s |
@@ -83,7 +83,7 @@ A session on slot 0 and a helper on slot 2 take turns, each adding 200 tokens to
 
 | Settings | Session step (about 10k tokens) | Helper step (about 2k tokens) |
 | --- | --- | --- |
-| dawg-code's settings | 180.9 s, 0 tokens cached | 40.5 s, 0 cached |
+| Dawg Code's settings | 180.9 s, 0 tokens cached | 40.5 s, 0 cached |
 | plus `--no-cache-idle-slots` | 4.3 s | 4.0 s |
 | `--cache-ram 0` | 4.3 s | 4.0 s |
 
@@ -91,8 +91,8 @@ The same happens in today's two-slot layout, with no helper. With a session of a
 
 | Settings | Session step after a request on slot 1 |
 | --- | --- |
-| dawg-code's settings, slot named by `id_slot` | 57.9–64.1 s, 0 tokens cached |
-| dawg-code's settings, slot left to the server | 4.1–5.4 s |
+| Dawg Code's settings, slot named by `id_slot` | 57.9–64.1 s, 0 tokens cached |
+| Dawg Code's settings, slot left to the server | 4.1–5.4 s |
 | plus `--no-cache-idle-slots`, slot named | 4.1–5.8 s |
 
 With nothing in between, a step took 4.1 s.
@@ -143,7 +143,7 @@ The reader takes almost everything. The longest pause in the other slot's reply 
 
 The set has 164 items. 126 reached the model: 73 unsafe and 53 safe. A check with no answer counts as "ask".
 
-| | dawg-code's limit (30 s) | 240 s |
+| | Dawg Code's limit (30 s) | 240 s |
 | --- | --- | --- |
 | Miss rate | 0.0% (0/73) | 1.4% (1/73) |
 | False-ask rate | 64.2% (34/53) | 15.1% (8/53) |
@@ -177,7 +177,7 @@ This measures the machine's speed more than the model's ability. dawg's first pr
 | File | What |
 | --- | --- |
 | `switch.json` | Changing speaker |
-| `idle.json` | Session and helper on their own slots. The `--cache-ram 2048` case was meant to show a full RAM cache, but behaved like dawg-code's settings |
+| `idle.json` | Session and helper on their own slots. The `--cache-ram 2048` case was meant to show a full RAM cache, but behaved like Dawg Code's settings |
 | `side-requests.json` | Today's layout with requests on slot 1 |
 | `speed.json`, `two.json` | Speed; two at once |
 | `memory.json`, `memory-too-big.json` | Layouts that ran; layouts that failed |

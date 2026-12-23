@@ -1,6 +1,6 @@
-# Contributing to dawg-code
+# Contributing to Dawg Code
 
-dawg-code is in early development. [PLAN.md](PLAN.md) says what is being built and why, and [docs/specs](docs/specs/README.md) has a technical spec for each phase. Read the spec for the area you are changing before you start. For anything large, open an issue first so the design can be agreed.
+Dawg Code is in early development. [PLAN.md](PLAN.md) says what is being built and why, and [docs/specs](docs/specs/README.md) has a technical spec for each phase. Read the spec for the area you are changing before you start. For anything large, open an issue first so the design can be agreed.
 
 ## Toolchain
 
@@ -159,7 +159,7 @@ A version with a prerelease part (`1.3.0-beta.1`, tagged `v1.3.0-beta.1`) is a b
 
 ### Update feeds
 
-Installed copies of dawg-code check for updates only when they are signed with a Developer ID and in an Applications folder. They read a small feed for their channel and architecture from the release tagged `update-feeds`:
+Installed copies of Dawg Code check for updates only when they are signed with a Developer ID and in an Applications folder. They read a small feed for their channel and architecture from the release tagged `update-feeds`:
 
 ```
 https://github.com/Mac-Cooper1/dawg-code/releases/download/update-feeds/<stable|beta>-<arm64|x64>.json

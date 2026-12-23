@@ -47,8 +47,8 @@ function feed(output: ReturnType<typeof buildFeeds>, channel: string, arch: stri
 describe("artifact names", () => {
   it("match electron-builder's artifactName and product name", () => {
     // biome-ignore lint/suspicious/noTemplateCurlyInString: electron-builder's macro syntax.
-    expect(config.mac?.artifactName).toBe("${productName}-${version}-${arch}.${ext}");
-    expect(config.productName).toBe("dawg-code");
+    expect(config.mac?.artifactName).toBe("dawg-code-${version}-${arch}.${ext}");
+    expect(config.productName).toBe("Dawg Code");
     expect(artifactFileName("1.2.0", "arm64", "zip")).toBe("dawg-code-1.2.0-arm64.zip");
     expect(artifactFileName("1.3.0-beta.1", "x64", "dmg")).toBe("dawg-code-1.3.0-beta.1-x64.dmg");
   });
@@ -131,7 +131,7 @@ describe("buildFeeds", () => {
     );
     expect(update?.update).toEqual({
       url: "https://github.com/Mac-Cooper1/dawg-code/releases/download/v1.3.0-beta.1/dawg-code-1.3.0-beta.1-x64.zip",
-      name: "dawg-code 1.3.0-beta.1",
+      name: "Dawg Code 1.3.0-beta.1",
       notes: "",
       pub_date: "2026-12-01T10:00:00Z",
     });

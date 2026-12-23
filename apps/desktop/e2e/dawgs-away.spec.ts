@@ -111,7 +111,7 @@ const windows = () =>
   app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length).catch(() => -1);
 const dockShows = () => app.evaluate(({ app: electronApp }) => electronApp.dock?.isVisible());
 
-const question = (name = "Quit dawg-code?") => page.getByRole("alertdialog", { name });
+const question = (name = "Quit Dawg Code?") => page.getByRole("alertdialog", { name });
 const toggle = (name: string) => page.getByRole("switch", { name });
 
 async function shot(name: string, theme: ResolvedTheme): Promise<void> {
@@ -183,8 +183,8 @@ for (const theme of ["dark", "light"] as const) {
 
     test("Background work's switches do what they say, and are the same after a restart", async () => {
       await openSettings();
-      await expect(toggle("Keep dawgs working after dawg-code quits")).not.toBeChecked();
-      await expect(toggle("Open dawg-code when you log in")).not.toBeChecked();
+      await expect(toggle("Keep dawgs working after Dawg Code quits")).not.toBeChecked();
+      await expect(toggle("Open Dawg Code when you log in")).not.toBeChecked();
       await expect(toggle("Keep the Mac awake while a run works")).not.toBeChecked();
       await expect(toggle("Pause on battery")).toBeChecked();
       // Rex works: the menu bar item shows, and nothing keeps the Mac awake.
@@ -205,7 +205,7 @@ for (const theme of ["dark", "light"] as const) {
       await toggle("Pause on battery").click();
       await expect(onBattery).toBeHidden();
 
-      await toggle("Open dawg-code when you log in").click();
+      await toggle("Open Dawg Code when you log in").click();
       await toggle("Keep the Mac awake while a run works").click();
       await expect.poll(stubs).toEqual({
         tray: { shown: true, busy: true },
@@ -225,13 +225,13 @@ for (const theme of ["dark", "light"] as const) {
       await app.close();
       await launch(theme);
       await openSettings();
-      await expect(toggle("Keep dawgs working after dawg-code quits")).not.toBeChecked();
-      await expect(toggle("Open dawg-code when you log in")).toBeChecked();
+      await expect(toggle("Keep dawgs working after Dawg Code quits")).not.toBeChecked();
+      await expect(toggle("Open Dawg Code when you log in")).toBeChecked();
       await expect(toggle("Keep the Mac awake while a run works")).toBeChecked();
       await expect(toggle("Pause on battery")).not.toBeChecked();
       // It holds the Mac awake for Rex again; the login item is not set a second time.
       await expect.poll(stubs).toMatchObject({ loginItem: [], awake: true });
-      await toggle("Open dawg-code when you log in").click();
+      await toggle("Open Dawg Code when you log in").click();
       await expect.poll(stubs).toMatchObject({ loginItem: [false] });
       await page.getByRole("button", { name: /Back to Dawgs/ }).click();
     });
@@ -246,7 +246,7 @@ for (const theme of ["dark", "light"] as const) {
       const offer = page.getByRole("region", { name: "Your first job" });
       await expect(offer).toContainText("both off now:");
       await expect(
-        offer.getByRole("switch", { name: "Keep dawgs working after dawg-code quits" }),
+        offer.getByRole("switch", { name: "Keep dawgs working after Dawg Code quits" }),
       ).not.toBeChecked();
       await offer.scrollIntoViewIfNeeded();
       await shot("offer", theme);
@@ -262,7 +262,7 @@ for (const theme of ["dark", "light"] as const) {
       await expect(question()).toContainText(
         // Rex's two that are not paused, Biscuit's three, which start on an event, and Moose's: its
         // first, and the two just made.
-        "Rex is working on a run. If you quit, it stops where it is, and no job or waiting message runs until you open dawg-code again: eight jobs are set, for Rex, Biscuit and Moose, and ",
+        "Rex is working on a run. If you quit, it stops where it is, and no job or waiting message runs until you open Dawg Code again: eight jobs are set, for Rex, Biscuit and Moose, and ",
       );
       await shot("quit", theme);
       await question().getByRole("button", { name: "Cancel" }).click();
@@ -276,7 +276,7 @@ for (const theme of ["dark", "light"] as const) {
       expect(await windows()).toBe(1);
     });
 
-    test("Keep them working goes to the menu bar, whose menu opens a dawg and dawg-code", async () => {
+    test("Keep them working goes to the menu bar, whose menu opens a dawg and Dawg Code", async () => {
       await pressQuit();
       await question().getByRole("button", { name: "Keep them working in the menu bar" }).click();
       await expect.poll(windows).toBe(0);
@@ -291,7 +291,7 @@ for (const theme of ["dark", "light"] as const) {
         "Scout",
         "-",
         "Pause all dawgs",
-        "Open dawg-code",
+        "Open Dawg Code",
         "-",
         "Quit completely",
       ]);
@@ -312,17 +312,17 @@ for (const theme of ["dark", "light"] as const) {
       await expect.poll(windows).toBe(0);
       const again = app.waitForEvent("window");
       await clickTray();
-      await choose("Open dawg-code");
+      await choose("Open Dawg Code");
       page = await again;
       watch(page);
       await openSettings();
-      await expect(toggle("Keep dawgs working after dawg-code quits")).toBeChecked();
+      await expect(toggle("Keep dawgs working after Dawg Code quits")).toBeChecked();
     });
 
     test("Quit completely asks, without the third answer, and leaves no process", async () => {
       await clickTray();
       await choose("Quit completely");
-      const asked = question("Quit dawg-code completely?");
+      const asked = question("Quit Dawg Code completely?");
       await expect(asked).toContainText("Rex is working on a run. It stops where it is");
       await expect(asked.getByRole("button")).toHaveText(["Quit", "Cancel"]);
       await shot("quit-completely", theme);
@@ -332,8 +332,8 @@ for (const theme of ["dark", "light"] as const) {
     test("the Mac shutting down is not held up, though Rex works", async () => {
       await launch(theme);
       await openSettings();
-      await toggle("Keep dawgs working after dawg-code quits").click();
-      await expect(toggle("Keep dawgs working after dawg-code quits")).not.toBeChecked();
+      await toggle("Keep dawgs working after Dawg Code quits").click();
+      await expect(toggle("Keep dawgs working after Dawg Code quits")).not.toBeChecked();
       await quitsWholly(async () => {
         await app.evaluate(({ app: electronApp }) => {
           (globalThis as unknown as WithStubs).__dawgAway.shutDown();
@@ -356,7 +356,7 @@ for (const theme of ["dark", "light"] as const) {
     test("with the setting off again, the question's Quit quits", async () => {
       await launch(theme);
       await openSettings();
-      await expect(toggle("Keep dawgs working after dawg-code quits")).not.toBeChecked();
+      await expect(toggle("Keep dawgs working after Dawg Code quits")).not.toBeChecked();
       // After a shutdown that was called off: dawg-code is brought to the front minutes later.
       await app.evaluate(({ app: electronApp }) => {
         (globalThis as unknown as WithStubs).__dawgAway.shutDown();

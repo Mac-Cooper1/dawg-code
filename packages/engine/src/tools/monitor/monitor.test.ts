@@ -89,7 +89,7 @@ describe("lines as they arrive", () => {
     expect(promptText(started)).toContain("compiling\nerror: x");
     await session.waitForIdle();
     expect(JSON.stringify(h.mock.chatRequests.at(-1)?.body)).toContain(
-      "Neither the person nor dawg-code wrote it",
+      "Neither the person nor Dawg Code wrote it",
     );
 
     // Stopped on request: it says nothing more.

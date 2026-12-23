@@ -73,7 +73,7 @@ async function otherHosts(): Promise<() => Promise<void>> {
 }
 
 describe("the one host", () => {
-  it("alone watches: another dawg-code says who does, until it takes the work over", async () => {
+  it("alone watches: another Dawg Code says who does, until it takes the work over", async () => {
     const watch = fakeWatch();
     h = await startRuns({ start: false, sandbox: false, watchFolder: watch });
     const rex = await h.make();

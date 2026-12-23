@@ -367,7 +367,7 @@ export async function planDiagnostics(
     hardwareLines.push("This Mac's hardware could not be read");
   }
   if (sources.app.translated) {
-    hardwareLines.push("This copy of dawg-code is the Intel one, running through Rosetta");
+    hardwareLines.push("This copy of Dawg Code is the Intel one, running through Rosetta");
   }
   sections.push(
     section(
@@ -409,7 +409,7 @@ export async function planDiagnostics(
       "The app's, Electron's, the engine protocol's and the bundled model runtime's.",
       [made("versions.json", json(versions, secrets, home))],
       [
-        `dawg-code ${versions.dawgCode}${versions.packaged ? "" : " (run from a checkout)"} for ${versions.arch}`,
+        `Dawg Code ${versions.dawgCode}${versions.packaged ? "" : " (run from a checkout)"} for ${versions.arch}`,
         `Electron ${versions.electron ?? "?"} · Chromium ${versions.chromium ?? "?"} · Node ${versions.node ?? "?"}`,
         `Engine protocol ${versions.engineProtocol}`,
         `Model runtime: ${versions.runtime ?? "none for this Mac"}`,

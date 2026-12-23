@@ -270,7 +270,7 @@ export function buildMenuModel(state: AppStore): MenuModel {
       SEPARATOR,
       action("help.check-for-updates"),
       action("help.export-diagnostics"),
-      action("help.github", { label: "dawg-code on GitHub" }),
+      action("help.github", { label: "Dawg Code on GitHub" }),
     ]),
     dock: compact([...dockSessions(state), SEPARATOR, action("session.new"), settings()]),
   };

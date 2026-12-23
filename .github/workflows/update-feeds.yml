@@ -160,7 +160,7 @@ jobs:
             --prerelease \
             --latest=false \
             --title "Update feeds" \
-            --notes "Where installed copies of dawg-code look for updates. Not a release: download dawg-code from a versioned release."
+            --notes "Where installed copies of Dawg Code look for updates. Not a release: download Dawg Code from a versioned release."
       # Each release's update file first, then the channel feeds that name it.
       - name: Upload the release files
         env:

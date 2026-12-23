@@ -96,7 +96,7 @@ describe.each([
         suggestions: [],
         onceOnly: true,
       });
-      expect(request.reason).toContain("while dawg-code is closed is not seen");
+      expect(request.reason).toContain("while Dawg Code is closed is not seen");
       expect(request.dawgJob).toMatchObject({
         name: "New notes",
         cron: "",
@@ -582,7 +582,7 @@ describe.each([
       expect(watch.open).toBe(1);
     });
 
-    it("leaves one run, not two, when dawg-code dies between leaving it and claiming it", async () => {
+    it("leaves one run, not two, when Dawg Code dies between leaving it and claiming it", async () => {
       const watch = fakeWatch();
       h = await startRuns({ sandbox, watchFolder: fakeWatch() });
       await h.engine.runner.close();

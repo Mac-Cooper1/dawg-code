@@ -1399,7 +1399,7 @@ class DawgQuery implements Query {
         break;
       case "hook.skipped":
         this.#log(
-          `Hooks in ${event.payload.sources.map((s) => s.path).join(", ")} were not run: they wait for approval. ${this.#dawgChat ? "Only you give it for a dawg's home, in the dawg-code app or with `dawg dawgs chat` at a terminal." : "Set dawg.approveProjectCode to approve the project's code."}`,
+          `Hooks in ${event.payload.sources.map((s) => s.path).join(", ")} were not run: they wait for approval. ${this.#dawgChat ? "Only you give it for a dawg's home, in the Dawg Code app or with `dawg dawgs chat` at a terminal." : "Set dawg.approveProjectCode to approve the project's code."}`,
         );
         break;
     }

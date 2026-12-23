@@ -448,7 +448,7 @@ for (const team of ["twenty", "unreadable"] as const) {
         ).toBeVisible();
         await shoot("18-all-twenty");
       } else {
-        await expect(main().getByText(/^Pepper was made by a newer dawg-code/)).toBeVisible();
+        await expect(main().getByText(/^Pepper was made by a newer Dawg Code/)).toBeVisible();
         await shoot("19-unreadable");
         await row("Pepper").focus();
         await sidebar().getByRole("button", { name: "More for Pepper" }).click();

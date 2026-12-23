@@ -20,8 +20,8 @@ function extras(message: QueuedMessage): string | null {
 export function imagesNotKeptText(count: number, whose: "its" | "draft"): string {
   const images = count === 1 ? "image was" : `${count} images were`;
   return whose === "its"
-    ? `Its ${images} not kept when dawg-code quit.`
-    : `The ${count === 1 ? "image" : `${count} images`} attached here ${count === 1 ? "was" : "were"} not kept when dawg-code quit.`;
+    ? `Its ${images} not kept when Dawg Code quit.`
+    : `The ${count === 1 ? "image" : `${count} images`} attached here ${count === 1 ? "was" : "were"} not kept when Dawg Code quit.`;
 }
 
 /**
@@ -51,7 +51,7 @@ export function QueueList(props: {
                 {!held
                   ? " · sends when this turn ends"
                   : message.restored
-                    ? " · not sent before dawg-code quit"
+                    ? " · not sent before Dawg Code quit"
                     : " · not sent, because you stopped the turn"}
               </span>
               {(message.imagesNotKept ?? 0) > 0 && (

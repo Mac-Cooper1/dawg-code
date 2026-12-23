@@ -76,7 +76,7 @@ describe("in a session that works in the data root", () => {
     const requests = await turn(h.storeRoot);
     expect(requests.map((request) => request.toolName)).toEqual(["Write", "Bash", "Bash"]);
     for (const { reason } of requests) {
-      expect(reason).toMatch(/is where dawg-code keeps your dawgs, which always needs approval/i);
+      expect(reason).toMatch(/is where Dawg Code keeps your dawgs, which always needs approval/i);
     }
     expect(await record()).toBe(before);
     expect((await store.instructions(ID)).text).toBe("");

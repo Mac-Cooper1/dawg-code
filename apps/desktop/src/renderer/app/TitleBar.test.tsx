@@ -112,7 +112,7 @@ describe.each(THEMES)("TitleBar (%s)", (theme) => {
 
   it("shows no pane buttons and no changes without a session", () => {
     setup(theme, {
-      view: { sessionId: null, title: "dawg-code", projectName: null, worktreeLabel: null },
+      view: { sessionId: null, title: "Dawg Code", projectName: null, worktreeLabel: null },
     });
     expect(screen.queryByRole("navigation", { name: "Side panes" })).not.toBeInTheDocument();
   });

@@ -252,7 +252,7 @@ describe("no dawg", () => {
 });
 
 describe("what the group chat says a member is doing", () => {
-  it("is in dawg-code's words: no command, no path, nothing hidden", async () => {
+  it("is in Dawg Code's words: no command, no path, nothing hidden", async () => {
     h = await startChats();
     const { chat, group } = await makeGroup(h);
     lane(

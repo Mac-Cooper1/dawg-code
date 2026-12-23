@@ -569,7 +569,7 @@ const ignore = () => {};
 function RunTranscript(props: { dawg: Dawg; run: DawgRunInfo }) {
   const { run } = props;
   const { name } = props.dawg;
-  const speaker = useMemo(() => ({ name, app: "dawg-code" }), [name]);
+  const speaker = useMemo(() => ({ name, app: "Dawg Code" }), [name]);
   const sessionId = run.sessionId;
   const actions = useActions();
   const entry = useAppStore((state) =>

@@ -142,7 +142,7 @@ function previewTool<Input>(spec: PreviewToolSpec<Input>): ToolDefinition<Input>
     async execute(input, ctx: ToolContext): Promise<ToolOutput> {
       const preview = ctx.preview;
       if (preview === undefined) {
-        return error("This session has no preview: it is only in the dawg-code app.");
+        return error("This session has no preview: it is only in the Dawg Code app.");
       }
       if (spec.image === true && !ctx.vision) {
         return error(
@@ -188,7 +188,7 @@ const NO_INPUT: JsonSchema = { type: "object", properties: {}, additionalPropert
 
 export const previewStartTool = previewTool<{ server: string }>({
   name: "PreviewStart",
-  description: `Start one of the project's preview servers and open its page in the dawg-code Preview pane, or open it if the server already runs. Servers are the entries of the project's launch.json; PreviewServers lists them. The person approves a project's servers before any can run.
+  description: `Start one of the project's preview servers and open its page in the Dawg Code Preview pane, or open it if the server already runs. Servers are the entries of the project's launch.json; PreviewServers lists them. The person approves a project's servers before any can run.
 
 To open a server you started yourself (with Bash in the background), use PreviewNavigate with its address instead.`,
   inputSchema: {

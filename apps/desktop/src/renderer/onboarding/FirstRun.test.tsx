@@ -74,7 +74,7 @@ describe.each(THEMES)("First run (%s)", (theme) => {
     ).toBeInTheDocument();
     // The app icon is decorative: the name sits next to it.
     expect(document.querySelector("img")).toHaveAttribute("alt", "");
-    expect(screen.getByText("dawg-code")).toBeInTheDocument();
+    expect(screen.getByText("Dawg Code")).toBeInTheDocument();
 
     const machine = screen.getByRole("region", { name: "What we found" });
     for (const text of ["Apple M4 Max", "64 GB", "1.21 TB", "macOS 26.1", "Apple silicon"]) {
@@ -311,13 +311,13 @@ describe.each(THEMES)("First run (%s)", (theme) => {
         ...entry,
         recommended: false,
         fits: false,
-        fitNote: "Needs the Apple silicon download of dawg-code.",
+        fitNote: "Needs the Apple silicon download of Dawg Code.",
       })),
     }));
     expect(screen.getByText("Apple silicon, this app through Rosetta")).toBeInTheDocument();
-    const card = screen.getByRole("region", { name: "This is the Intel version of dawg-code" });
+    const card = screen.getByRole("region", { name: "This is the Intel version of Dawg Code" });
     expect(card).toHaveTextContent(
-      "This Mac has Apple silicon, but this copy of dawg-code is built for Intel Macs and runs through Rosetta, so it cannot run models here. The Apple silicon download runs models on this Mac.",
+      "This Mac has Apple silicon, but this copy of Dawg Code is built for Intel Macs and runs through Rosetta, so it cannot run models here. The Apple silicon download runs models on this Mac.",
     );
     // No model file: it would run on the runtime this app does not carry for this Mac.
     expect(

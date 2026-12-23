@@ -245,7 +245,7 @@ export function mockTeam(name: MockTeamName, now: number): MockTeam {
             {
               id: "d-pepper00",
               problem: "newer",
-              message: "Pepper was made by a newer dawg-code. Update dawg-code to use it.",
+              message: "Pepper was made by a newer Dawg Code. Update Dawg Code to use it.",
               name: "Pepper",
               handle: "pepper",
             },

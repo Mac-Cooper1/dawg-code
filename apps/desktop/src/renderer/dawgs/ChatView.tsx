@@ -29,7 +29,7 @@ export function ChatView(props: { dawg: Dawg; chatId: string | null }) {
         (item.request.dawg !== undefined || item.request.dawgEdit !== undefined),
     ),
   );
-  const speaker = useMemo(() => ({ name, app: "dawg-code" }), [name]);
+  const speaker = useMemo(() => ({ name, app: "Dawg Code" }), [name]);
   const words = useMemo(
     () => ({
       label: WORDS.messageTo(name),

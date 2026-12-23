@@ -1,5 +1,5 @@
 /**
- * How electron-builder packs dawg-code.app (Phase 5, Part A, "Packaging"). Run it through
+ * How electron-builder packs Dawg Code.app (Phase 5, Part A, "Packaging"). Run it through
  * `pnpm package`, `pnpm package:arm64` or `pnpm package:x64` (packaging/package.ts), which check
  * the bundled programs for the architecture, build with electron-vite into dist/stage/out and
  * write the third-party notices first. The output goes to dist/.
@@ -21,8 +21,14 @@ import { bundleLayout, checkBundle, NOTICES_FILE_NAME, resourcesOf } from "./pac
  */
 export const APP_ID = "io.github.mac-cooper1.dawg-code";
 
-/** The app's name: dawg-code.app, as main names the app and its windows (`APP_NAME`). */
-export const PRODUCT_NAME = "dawg-code";
+/** The app's name: Dawg Code.app, as main names the app and its windows (`APP_NAME`). */
+export const PRODUCT_NAME = "Dawg Code";
+
+/**
+ * What the release files' names start with. Not the app's name: GitHub turns a space in a file's
+ * name into a dot, and the update feeds and the release workflow look files up by name.
+ */
+export const ARTIFACT_NAME = "dawg-code";
 
 /** Where packaging/package.ts builds the app (electron-vite's out/) and the notices. */
 export const STAGE_DIR = "dist/stage";
@@ -38,7 +44,7 @@ const ARCH_NAMES: Record<number, "x64" | "arm64"> = { 1: "x64", 3: "arm64" };
  */
 async function afterPack(context: AfterPackContext): Promise<void> {
   const arch = ARCH_NAMES[context.arch];
-  if (arch === undefined) throw new Error(`dawg-code is not packaged for arch ${context.arch}`);
+  if (arch === undefined) throw new Error(`Dawg Code is not packaged for arch ${context.arch}`);
   const appPath = path.join(context.appOutDir, `${context.packager.appInfo.productFilename}.app`);
   const resources = resourcesOf(appPath);
   const spawnHelper = path.join(resources, bundleLayout(arch).spawnHelper);
@@ -57,7 +63,7 @@ async function afterPack(context: AfterPackContext): Promise<void> {
 const config: Configuration = {
   appId: APP_ID,
   productName: PRODUCT_NAME,
-  copyright: "Copyright 2026 The dawg-code contributors",
+  copyright: "Copyright 2026 The Dawg Code contributors",
   directories: {
     output: "dist",
     // Nothing is read from electron-builder's default "build" folder.
@@ -65,7 +71,7 @@ const config: Configuration = {
   },
   // The packaged package.json names the app as main does, so Electron's own default paths (before
   // main sets them) use it too, and carries none of the workspace's scripts.
-  extraMetadata: { name: PRODUCT_NAME, productName: PRODUCT_NAME },
+  extraMetadata: { name: ARTIFACT_NAME, productName: PRODUCT_NAME },
   removePackageScripts: true,
 
   // What goes into app.asar. electron-vite has bundled main, the engine host (with the engine,
@@ -114,7 +120,7 @@ const config: Configuration = {
     // PLAN.md section 3: macOS 14 or later.
     minimumSystemVersion: "14.0",
     darkModeSupport: true,
-    artifactName: "${productName}-${version}-${arch}.${ext}",
+    artifactName: `${ARTIFACT_NAME}-\${version}-\${arch}.\${ext}`,
 
     // Signing (Phase 5, Part A, "Signing and notarization") is not built yet. `identity: null`
     // skips signing outright, so a Mac with a Developer ID certificate in its Keychain still

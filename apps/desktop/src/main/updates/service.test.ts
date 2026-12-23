@@ -125,7 +125,7 @@ describe("a copy that may not update", () => {
     expect(squirrel.feedUrls).toEqual([]);
   });
 
-  it("says platform for an architecture dawg-code is not built for", async () => {
+  it("says platform for an architecture Dawg Code is not built for", async () => {
     const squirrel = new FakeSquirrel();
     const support = vi.fn(async () => null);
     const service = createUpdateService({
@@ -283,7 +283,7 @@ describe("downloading and installing", () => {
     await h.service.check();
     expect(h.squirrel.checks).toBe(1);
 
-    h.squirrel.emit("update-downloaded", {}, "", "dawg-code 1.4.0", new Date(), "");
+    h.squirrel.emit("update-downloaded", {}, "", "Dawg Code 1.4.0", new Date(), "");
     expect(h.service.state()).toMatchObject({ status: "ready", availableVersion: "1.4.0" });
     expect(h.squirrel.installs).toBe(0);
 

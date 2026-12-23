@@ -53,7 +53,7 @@ const ends = async (dawgId: string) =>
 const SLOW = { timeout: 15_000 };
 
 describe("the one host", () => {
-  it("alone fires the jobs: another dawg-code leaves them until it takes the work over", async () => {
+  it("alone fires the jobs: another Dawg Code leaves them until it takes the work over", async () => {
     h = await startRuns({ start: false });
     const rex = await h.make();
     const made = await h.engine.runner.jobs.make(rex, job());
@@ -135,7 +135,7 @@ describe("on battery", () => {
 });
 
 describe("quitting", () => {
-  it("a job due while dawg-code was closed runs once when it opens", async () => {
+  it("a job due while Dawg Code was closed runs once when it opens", async () => {
     h = await startRuns();
     const rex = await h.make();
     await h.engine.runner.jobs.make(rex, job());

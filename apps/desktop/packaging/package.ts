@@ -1,5 +1,5 @@
 /**
- * Packages dawg-code.app, unsigned, for one architecture:
+ * Packages Dawg Code.app, unsigned, for one architecture:
  *
  *   node packaging/package.ts [--arch arm64|x64] [--dir]
  *
@@ -118,7 +118,7 @@ async function main(): Promise<void> {
     console.log(usage);
     return;
   }
-  if (process.platform !== "darwin") throw new PackageError("dawg-code is packaged on macOS only.");
+  if (process.platform !== "darwin") throw new PackageError("Dawg Code is packaged on macOS only.");
   const arch = values.arch ?? hostArch();
   if (!isPackageArch(arch)) throw new PackageError(`unknown --arch ${arch}\n${usage}`);
   if (values.sign) {

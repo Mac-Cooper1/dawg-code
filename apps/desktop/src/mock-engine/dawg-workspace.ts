@@ -324,7 +324,7 @@ export class MockDawgWorkspace {
     const found = copy.branches.find((one) => one.name === branch);
     if (found === undefined) refuse(`The copy has no branch named ${branch}.`);
     if (!BRANCH_NAME_PATTERN.test(branch)) {
-      refuse(`Its name has characters dawg-code does not bring in. Ask ${name} for another.`);
+      refuse(`Its name has characters Dawg Code does not bring in. Ask ${name} for another.`);
     }
     if (this.#bringAs(handle, copy, branch) !== as) {
       refuse(

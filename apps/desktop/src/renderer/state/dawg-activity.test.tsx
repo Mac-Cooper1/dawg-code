@@ -52,11 +52,11 @@ describe("Pause all that cannot be changed (review)", () => {
     engine.startWithTeam("five");
     engine.overrides["dawg.settings"] = () => ({
       settings: { order: [], pauseAll: false },
-      problem: "Its “pauseAll” or “budgets” is not what dawg-code writes.",
+      problem: "Its “pauseAll” or “budgets” is not what Dawg Code writes.",
     });
     const { store } = await connectedStore(engine);
     expect(store.getState().dawgs.activity.settingsProblem).toBe(
-      "Its “pauseAll” or “budgets” is not what dawg-code writes.",
+      "Its “pauseAll” or “budgets” is not what Dawg Code writes.",
     );
   });
 });

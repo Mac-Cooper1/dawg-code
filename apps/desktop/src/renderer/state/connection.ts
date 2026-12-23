@@ -129,7 +129,7 @@ export interface EngineConnection {
 export class NotConnectedError extends Error {
   override readonly name = "NotConnectedError";
   constructor() {
-    super("dawg-code is not connected to its engine right now.");
+    super("Dawg Code is not connected to its engine right now.");
   }
 }
 
@@ -141,7 +141,7 @@ function describeInitError(error: unknown): string {
       data?.requested !== undefined && supported
         ? ` The app speaks protocol version ${data.requested}; the engine speaks ${supported}.`
         : "";
-    return `dawg-code and its engine are out of step.${versions} Reinstall dawg-code to fix this.`;
+    return `Dawg Code and its engine are out of step.${versions} Reinstall Dawg Code to fix this.`;
   }
   const message = error instanceof Error ? error.message : String(error);
   return `Could not connect to the engine: ${message}`;

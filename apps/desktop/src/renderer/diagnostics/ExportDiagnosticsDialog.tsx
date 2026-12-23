@@ -292,7 +292,7 @@ export function ExportDiagnosticsDialog({
           {folderOf(path)}.
         </p>
         <p className={styles.note}>
-          Look through it before you attach it to a public issue. dawg-code has not sent it
+          Look through it before you attach it to a public issue. Dawg Code has not sent it
           anywhere.
         </p>
         {revealError !== null && (

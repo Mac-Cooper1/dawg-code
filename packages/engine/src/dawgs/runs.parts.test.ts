@@ -175,7 +175,7 @@ describe("the activity", () => {
 describe("a run's budgets", () => {
   const record = (budgets: DawgRecord["budgets"]) => ({ budgets }) as DawgRecord;
 
-  it("are the dawg's own, else the settings', else dawg-code's", () => {
+  it("are the dawg's own, else the settings', else Dawg Code's", () => {
     const own = budgetsOf(
       record({ minutesPerRun: 5 }),
       { budgets: { minutesPerRun: 9, runsPerDay: 3 } },

@@ -85,7 +85,7 @@ describe.each(
     return { rex, scout, home };
   }
 
-  it("commits there by its own command, and dawg-code runs no git there", async () => {
+  it("commits there by its own command, and Dawg Code runs no git there", async () => {
     const { rex, scout, home } = await team();
     const ran = path.join(h.project, "ran");
     git(home, "init", "-q");

@@ -70,7 +70,7 @@ export function RestartToUpdate(props: RestartToUpdateProps) {
         {working === 1
           ? "A session is working. Restarting stops it now. "
           : `${working ?? 0} sessions are working. Restarting stops them now. `}
-        The update also installs by itself when you quit dawg-code.
+        The update also installs by itself when you quit Dawg Code.
       </ConfirmDialog>
     </>
   );

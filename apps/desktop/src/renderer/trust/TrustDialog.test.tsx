@@ -68,7 +68,7 @@ describe.each(THEMES)("TrustDialog for a dawg's own folder (%s)", (theme) => {
     setup(theme, ofRex([inHome(HOOK)]));
     const dialog = screen.getByRole("dialog", { name: "Approve the hooks in Rex’s folder?" });
     expect(dialog).toHaveTextContent(
-      "The hooks in Rex’s folder run in the same sandbox as its commands. dawg-code keeps them off until you approve them.",
+      "The hooks in Rex’s folder run in the same sandbox as its commands. Dawg Code keeps them off until you approve them.",
     );
     // Not a project, nor the person's own permissions, as for a project's hooks.
     expect(dialog).toHaveTextContent("Runs a command from the files in Rex’s folder.");
@@ -120,7 +120,7 @@ describe.each(THEMES)("TrustDialog for a dawg's own folder (%s)", (theme) => {
   it("says so when all of it may run, and when there is none", () => {
     setup(theme, ofRex([inHome(HOOK)], true));
     expect(screen.getByRole("dialog")).toHaveTextContent(
-      "These hooks may run. dawg-code asks again if any of them changes.",
+      "These hooks may run. Dawg Code asks again if any of them changes.",
     );
     cleanup();
     setup(theme, ofRex(null));

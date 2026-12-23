@@ -50,7 +50,7 @@ describe("the menu bar item's menu", () => {
       { label: "Scout", sublabel: "Open a new site", enabled: undefined, separator: undefined },
       { label: "", sublabel: undefined, enabled: undefined, separator: true },
       { label: "Pause all dawgs", sublabel: undefined, enabled: undefined, separator: undefined },
-      { label: "Open dawg-code", sublabel: undefined, enabled: undefined, separator: undefined },
+      { label: "Open Dawg Code", sublabel: undefined, enabled: undefined, separator: undefined },
       { label: "", sublabel: undefined, enabled: undefined, separator: true },
       { label: "Quit completely", sublabel: undefined, enabled: undefined, separator: undefined },
     ]);
@@ -67,7 +67,7 @@ describe("the menu bar item's menu", () => {
       AWAY_WORDS.nobodyWorking,
       "",
       "Resume all dawgs",
-      "Open dawg-code",
+      "Open Dawg Code",
       "",
       "Quit completely",
     ]);
@@ -190,7 +190,7 @@ describe("the seam to macOS", () => {
   it("records, in a test, what it was asked, and shows nothing", async () => {
     const system = stubSystem();
     expect(system.stubbed).toBe(true);
-    const tray = system.createTray("dawg-code");
+    const tray = system.createTray("Dawg Code");
     expect(system.stubs.tray.shown).toBe(true);
     tray.destroy();
     expect(system.stubs.tray.shown).toBe(false);
