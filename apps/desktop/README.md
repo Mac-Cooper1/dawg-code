@@ -59,7 +59,11 @@ starts with nothing installed, so the welcome screen shows, and `?models=small` 
 
 The model manager (`src/main/models`) keeps what it installs in `<data root>/models.json`, and
 remote servers' keys encrypted with the Keychain (Electron's `safeStorage`) in
-`<data root>/server-keys.json`. Downloads go to the shared Hugging Face cache. The workspace
+`<data root>/server-keys.json`. Downloads go to the shared Hugging Face cache. A model file added
+by hand gets its window from its GGUF header (`readModelFileCache` in `@dawg/models`): the cache
+cost per token and trained context are saved with its record, keyed by the file's size and
+modification time, and the window is sized by the memory rule like a catalog model's, capped at
+the trained context and 256K, and never under 32K (32K when the header does not say). The workspace
 service keeps each session's base commit (what the Changes pane compares with) in
 `<data root>/workspace.json`.
 

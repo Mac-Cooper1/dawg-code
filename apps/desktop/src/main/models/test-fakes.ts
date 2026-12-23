@@ -20,6 +20,7 @@ import {
   type ExistingCopy,
   entryTargets,
   type HardwareProfile,
+  type ModelFileCache,
   type RemoteResult,
   RuntimeError,
   type RuntimeState,
@@ -329,6 +330,8 @@ export interface HarnessOptions {
   helperRuntimeError?: Error;
   /** The app runs through Rosetta (the Intel app on Apple silicon). */
   translated?: boolean;
+  /** Reads model file headers instead of `readModelFileCache`. */
+  readModelFile?: (file: string) => Promise<ModelFileCache>;
 }
 
 export async function harness(options: HarnessOptions = {}) {
@@ -403,6 +406,7 @@ export async function harness(options: HarnessOptions = {}) {
       return runtime;
     },
     residentBytes: async (pid) => resident(pid),
+    ...(options.readModelFile === undefined ? {} : { readModelFile: options.readModelFile }),
   };
 
   const log = (message: string) => logs.push(message);

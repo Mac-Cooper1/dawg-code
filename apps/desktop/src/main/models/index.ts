@@ -25,6 +25,7 @@ import {
   probeLmStudio,
   probeOllama,
   readHelperEnabled,
+  readModelFileCache,
   resolveHubCacheDir,
   scanExistingModels,
   writeHelperEnabled,
@@ -131,6 +132,7 @@ export function createModelService(options: ModelServiceOptions): ModelService {
       watchdog: appWatchdog(options.mainDir),
     }),
     residentBytes,
+    readModelFile: readModelFileCache,
   };
 
   const testServerUrl = env.DAWG_TEST_SERVER_URL?.trim();

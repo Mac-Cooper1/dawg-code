@@ -21,8 +21,10 @@ import {
   bundledRuntimeFactory,
   contextPerSlot,
   describeRuntimeError,
+  LARGEST_CONTEXT,
   MIN_CONTEXT,
   MODEL_FILE_CONTEXT,
+  modelFileContextPerSlot,
   RUNTIME_SLOTS,
   residentBytes,
 } from "./runtime.ts";
@@ -82,6 +84,80 @@ describe("the conversation's window", () => {
     if (!qwen) throw new Error("the catalog has no qwen3.8-27b-q8");
     expect(contextPerSlot(qwen, 64 * GB)).toBe(204_800);
     expect(RUNTIME_SLOTS).toEqual({ conversation: [0], utility: [1] });
+  });
+});
+
+describe("a model file's window", () => {
+  /** An 8 GiB file laid out like Qwen3.8-27B: 64 KiB of cache a token, trained for 256K. */
+  const qwenLike = { cacheBytesPerToken: 65_536, trainedContext: 262_144, weightsBytes: 8 * GB };
+  /** A 36 GiB file of the same layout, which memory caps on every Mac below the largest. */
+  const big = { ...qwenLike, weightsBytes: 36 * GB };
+  const reserve = helperWorkingSetBytes(testHelperEntry());
+  /** The rule worked out by hand: the cache that fits, less the side requests' share, to 1024. */
+  const byRule = (weights: number, memory: number, reserved = 0) =>
+    Math.floor(
+      (Math.floor((memory * 0.7 - weights - 2 * GB - reserved) / 65_536) -
+        UTILITY_CONTEXT_RESERVE) /
+        1024,
+    ) * 1024;
+
+  it("grows with memory: 32K on 16 GB, about 190K on 32 GB, the 256K cap from 64 GB", () => {
+    expect(modelFileContextPerSlot(qwenLike, 16 * GB)).toBe(32_768);
+    expect(modelFileContextPerSlot(qwenLike, 32 * GB)).toBe(194_560);
+    expect(modelFileContextPerSlot(qwenLike, 32 * GB)).toBe(byRule(8 * GB, 32 * GB));
+    expect(modelFileContextPerSlot(qwenLike, 64 * GB)).toBe(262_144);
+    expect(modelFileContextPerSlot(qwenLike, 128 * GB)).toBe(262_144);
+  });
+
+  it("leaves room for the helper model, on 16, 64 and 128 GB", () => {
+    // The floor holds on 16 GB with or without it.
+    expect(modelFileContextPerSlot(qwenLike, 16 * GB, reserve)).toBe(MODEL_FILE_CONTEXT);
+    // A 36 GiB file is capped by memory on 64 GB, and the helper's share comes off.
+    const alone = modelFileContextPerSlot(big, 64 * GB);
+    const beside = modelFileContextPerSlot(big, 64 * GB, reserve);
+    expect(alone).toBe(byRule(36 * GB, 64 * GB));
+    expect(beside).toBe(byRule(36 * GB, 64 * GB, reserve));
+    expect(beside).toBeLessThan(alone);
+    // On 128 GB there is room for the cap either way.
+    expect(modelFileContextPerSlot(big, 128 * GB)).toBe(LARGEST_CONTEXT);
+    expect(modelFileContextPerSlot(big, 128 * GB, reserve)).toBe(LARGEST_CONTEXT);
+  });
+
+  it("is never under the 32K model files always had, even when memory says less", () => {
+    expect(byRule(36 * GB, 48 * GB)).toBeLessThan(0);
+    expect(modelFileContextPerSlot(big, 48 * GB)).toBe(MODEL_FILE_CONTEXT);
+    expect(modelFileContextPerSlot(qwenLike, 0)).toBe(MODEL_FILE_CONTEXT);
+    // A model trained for 8K still gets the 32K it got before.
+    expect(modelFileContextPerSlot({ ...qwenLike, trainedContext: 8192 }, 128 * GB)).toBe(
+      MODEL_FILE_CONTEXT,
+    );
+  });
+
+  it("is capped at the trained context, and at the largest window the catalog gives", async () => {
+    expect(modelFileContextPerSlot({ ...qwenLike, trainedContext: 131_072 }, 128 * GB)).toBe(
+      131_072,
+    );
+    expect(modelFileContextPerSlot({ ...qwenLike, trainedContext: 100_000 }, 128 * GB)).toBe(
+      99_328,
+    );
+    expect(modelFileContextPerSlot({ ...qwenLike, trainedContext: 1_048_576 }, 512 * GB)).toBe(
+      LARGEST_CONTEXT,
+    );
+    expect(modelFileContextPerSlot({ ...qwenLike, trainedContext: null }, 512 * GB)).toBe(
+      LARGEST_CONTEXT,
+    );
+    const { catalog } = await loadCatalog();
+    expect(Math.max(...catalog.entries.map((e) => e.context.max))).toBe(LARGEST_CONTEXT);
+  });
+
+  it("is 32K when the cost or the weights are unknown", () => {
+    expect(modelFileContextPerSlot(undefined, 128 * GB)).toBe(MODEL_FILE_CONTEXT);
+    expect(modelFileContextPerSlot({ ...qwenLike, cacheBytesPerToken: null }, 128 * GB)).toBe(
+      MODEL_FILE_CONTEXT,
+    );
+    expect(modelFileContextPerSlot({ ...qwenLike, weightsBytes: null }, 128 * GB)).toBe(
+      MODEL_FILE_CONTEXT,
+    );
   });
 });
 
