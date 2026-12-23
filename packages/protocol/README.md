@@ -176,7 +176,9 @@ built-in command; the session's own skills and custom commands are in it; *added
 follow-up: `plugin?`, and `workflow?: true` for a saved or plugin workflow run as `/<name> [args]`,
 whose `kind` stays command), and `background` (the
 session's background commands, oldest first), and (round 7) `workflows?`, the latest state of each
-workflow run, when the session has any. A turn a skill or custom command started has
+workflow run, when the session has any, and (0.1.1) `contextPrefix?` (`{systemPrompt,
+instructions, tools}`: the estimated tokens every request starts with before any message, which
+the CLI's small-window warning quotes). A turn a skill or custom command started has
 `turn.started.command` set, and its `prompt` is the command as typed; the model was sent its
 expansion.
 
