@@ -83,7 +83,7 @@ Settings → Models manages everything that runs your sessions.
 
 **Where model files go.** Downloads go to the shared Hugging Face cache, `~/.cache/huggingface/hub`, so other tools can use them too. `HF_HOME` and `HF_HUB_CACHE` are honoured. Models that LM Studio or Ollama already downloaded are found and used in place; dawg never moves or changes their files.
 
-**Model files.** Any GGUF file works. dawg warns when it may not fit in memory and lets you start it anyway.
+**Model files.** Any GGUF file works. dawg warns when it may not fit in memory and lets you start it anyway. Its context window is sized like a catalog model's: dawg reads the file's header to see how much memory each token of context takes, then gives it as large a window as this Mac's memory allows, up to what the model was trained for. It never gets less than 32K, and gets exactly 32K when the header doesn't say.
 
 **Ollama and LM Studio.** When either is running on this Mac, its models are offered under Servers. dawg never switches to one without you choosing it.
 
