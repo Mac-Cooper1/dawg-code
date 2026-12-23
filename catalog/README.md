@@ -1,8 +1,9 @@
 # Model catalog
 
-`catalog.json` lists the models the app can download with one click. The app ships a copy, then
-tries to fetch a newer one at launch; an invalid or failed fetch silently falls back to the last
-good cached copy, then to the bundled one. The schema lives in
+`catalog.json` lists the models the app can download with one click. The app reads the copy it
+ships with, so a change here reaches people with the next release. (`loadCatalog` can also fetch
+a newer copy, falling back silently to the last good cached copy and then the bundled one, but
+neither the app nor the CLI gives it a URL yet.) The schema lives in
 `packages/models/src/catalog/schema.ts` and the tests in
 `packages/models/src/catalog/catalog.test.ts` check this file on every run.
 
@@ -87,7 +88,7 @@ Rules the schema and the tests check for a helper:
 3. Read the model card for the licence, native context length and capabilities.
 4. Add the repo's cache-per-token estimate to `CACHE_BYTES_PER_TOKEN` if it is a new architecture,
    with the arithmetic in a comment.
-5. Set `minMemoryBytes` to a real Mac memory size (24, 32, 36, 48, 64, 96, 128 GiB …) where the
+5. Set `minMemoryBytes` to a real Mac memory size (8, 16, 18, 24, 32, 36, 48, 64, 96, 128 GiB …) where the
    memory rule holds at `context.default`; choose the highest precision that fits and never go
    below 4-bit.
 6. Set `rank` so it orders correctly against existing entries on every machine it fits, and bump
@@ -97,10 +98,13 @@ Rules the schema and the tests check for a helper:
 
 No model enters the default catalog without passing the eval suite (PLAN.md section 6).
 
-## Current entries (checked against the Hugging Face API on 2026-11-20; the helper on 2026-11-27)
+## Current entries (checked against the Hugging Face API on 2026-11-20; the helper on 2026-11-27; the 8 and 16 GiB entries on 2026-12-23)
 
 | Id                   | Repo and file                                                  | Size     | Tier        | Notes |
 | -------------------- | -------------------------------------------------------------- | -------- | ----------- | ----- |
+| `qwen3.5-4b-q4`      | `unsloth/Qwen3.5-4B-GGUF` / `Qwen3.5-4B-IQ4_XS.gguf`           | 2.5 GB   | 8 GiB       | Text only, 32K |
+| `ornith-1.5-9b-q5`   | `ornith-ai/Ornith-1.5-9B-GGUF` / `Ornith-1.5-9B-Q5_K_M.gguf`   | 6.6 GB   | 16 GiB      | Text only, 64K; MIT licence |
+| `qwen3.5-9b-q4`      | `unsloth/Qwen3.5-9B-GGUF` / `Qwen3.5-9B-Q4_K_M.gguf`           | 5.7 GB   | 16 GiB      | Plus `mmproj-F16.gguf` (0.92 GB), 64K |
 | `gpt-oss-20b-q4`     | `unsloth/gpt-oss-20b-GGUF` / `gpt-oss-20b-Q4_K_M.gguf`         | 11.6 GB  | 24 GiB      | Text only, 64K default context |
 | `qwen3.8-27b-q4`     | `unsloth/Qwen3.8-27B-GGUF` / `Qwen3.8-27B-UD-Q4_K_M.gguf`      | 16.6 GB  | 32 GiB      | Plus `mmproj-F16.gguf` (0.93 GB), 64K |
 | `qwen3.6-35b-a3b-q4` | `unsloth/Qwen3.6-35B-A3B-GGUF` / `Qwen3.6-35B-A3B-UD-IQ4_NL.gguf` | 18.0 GB | 32 GiB, base and Pro | Sparse; plus `mmproj-F16.gguf` (0.90 GB), 128K as its card advises |
@@ -120,3 +124,44 @@ MiniCPM5 1B is the newest (May 2026), has a documented no-think mode switched by
 against Qwen3 1.7B's 112 KiB, so a 32K window costs 768 MiB instead of 3.5 GiB. The 2B is
 stronger but documents only its thinking mode. Its quality on our own side-request tasks is not
 measured yet.
+
+### Why these models for 8 and 16 GB Macs
+
+Added on 2026-12-23, at the owner's request, so that every Apple silicon Mac has a catalog model.
+Each ranks below every larger entry (ranks 1, 4 and 5 against gpt-oss's 10), so it is the
+recommendation only where nothing larger fits, and is listed under More options elsewhere.
+
+Candidates were the small instruct models with tool calling, a permissive licence, an ungated
+GGUF and llama.cpp support in the pinned build. All three chosen use llama.cpp's `qwen35`
+architecture, as Qwen3.8-27B does, and Qwen3.5's tool-call format. One in four of their layers
+keeps keys and values (the rest are Gated DeltaNet), so a token of context costs 32 KiB.
+
+- **8 GiB: Qwen3.5-4B, IQ4_XS.** The memory rule leaves 3.6 GiB for weights and cache. IQ4_XS
+  (2.48 GB, 4.25 bits a weight) is the most precise file that keeps the whole 32K window beside
+  the app's 8K utility slot; Q4_K_M (2.74 GB) would cut it to 25K. Text only: the 0.67 GB
+  projector would cut it to 13K.
+- **16 GiB: Ornith-1.5-9B, Q5_K_M.** Qwen3.5-9B further trained for coding agents by its
+  publisher, under MIT. Its card reports 47 on Terminal-Bench 2.1 with Claude Code as the harness
+  and 70.6 on SWE-bench Verified, against 18.9 and 53.2 for Qwen3.5-9B; those are the
+  publisher's own figures, and no independent run confirmed them. Q5_K_M (6.64 GB) is the most
+  precise file whose whole 64K window fits beside the utility slot (Q6_K would get 61K). Text
+  only: its projector is published only in BF16. Its chat template is Qwen3.5's except that it
+  keeps the reasoning of every earlier reply. The Hugging Face repos have no licence file (the
+  card's metadata says MIT), so the entry links the licence in the publisher's GitHub repo.
+- **16 GiB: Qwen3.5-9B, Q4_K_M with the F16 projector.** The official model, for anyone who
+  wants Qwen's own weights or image input. With the 0.92 GB projector, Q4_K_M keeps the whole
+  64K window; Q5_K_M would get 63K.
+
+Left out (sizes and configs read on 2026-12-23):
+
+- Gemma 4 12B (Apache-2.0): behind Qwen3.5-9B on SWE-bench Verified in other labs' comparisons
+  (30.6 against 50.8 in K2-Horizon's card). Gemma 4 E4B: 4.4 GiB even at IQ4_XS, too large for
+  8 GB.
+- K2-Horizon 3.7B and 7B (Apache-2.0, strong published scores): every one of their 36 layers
+  keeps keys and values (144 KiB a token for both), so a 32K window alone is 4.5 GiB. They also
+  use their own tool-call format.
+- Granite 4.2 8B: every layer keeps keys and values (160 KiB a token), so 4-bit weights and a
+  32K window need 10 GiB against the 9.2 GiB a 16 GB Mac has.
+- MiniCPM5 15B-A2.5B: 8.5 GiB at Q4_K_M, which leaves too little for a 32K window on 16 GB.
+
+None of the three chosen has passed the eval suite yet.

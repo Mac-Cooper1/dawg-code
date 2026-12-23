@@ -130,6 +130,9 @@ describe("helpers", () => {
     expect(profileIdForModel("/models/Laguna-XS-2.1-Q4_K_M.gguf")).toBe("laguna-xs-2.1");
     expect(profileIdForModel("openai/gpt-oss-20b")).toBe("gpt-oss");
     expect(profileIdForModel("minicpm5-1b-q8")).toBe("minicpm5");
+    expect(profileIdForModel("unsloth/Qwen3.5-9B-GGUF")).toBe("qwen3.5");
+    expect(profileIdForModel("/models/Ornith-1.5-9B-Q5_K_M.gguf")).toBe("ornith-1.5");
+    expect(profileIdForModel("ornith-1.5-9b-q5")).toBe("ornith-1.5");
     expect(profileIdForModel("qwen3-8b")).toBeNull();
     expect(profileIdForModel("/qwen3.8-models/other")).toBeNull();
   });

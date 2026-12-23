@@ -25,9 +25,9 @@ See [Install](../README.md#install) in the README: which file to download for yo
 What you need:
 
 - macOS 14 or later.
-- To run catalog models on the Mac: Apple silicon and 24 GB of memory or more. More memory brings larger, more precise models and longer context.
+- To run catalog models on the Mac: Apple silicon. An 8 GB Mac gets a small model with a 32K window and a 16 GB Mac a 9B model with 64K; more memory brings larger, more precise models and longer context.
 - Free disk space for the model you choose. The welcome screen shows each model's download size.
-- With less memory, or an Intel Mac, you can still add a model file of your own or connect to a model on another computer.
+- On an Intel Mac, or to use a model the catalog doesn't have, you can add a model file of your own or connect to a model on another computer.
 
 ### The welcome screen
 

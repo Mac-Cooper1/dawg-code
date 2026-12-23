@@ -91,6 +91,70 @@ const QWEN36: ModelProfileDetails = {
 };
 
 /**
+ * Qwen3.5-4B and Qwen3.5-9B (dense, thinking on by default): the catalog's models for 8 GB and
+ * 16 GB Macs. Sources: https://huggingface.co/Qwen/Qwen3.5-4B and
+ * https://huggingface.co/Qwen/Qwen3.5-9B (the same card text and chat_template.jinja), read on
+ * 2026-12-23.
+ */
+const QWEN35: ModelProfileDetails = {
+  id: "qwen3.5",
+  // Card, "Best Practices" 1, "Thinking mode for precise coding tasks (e.g. WebDev)":
+  // temperature=0.6, top_p=0.95, top_k=20, min_p=0.0, presence_penalty=0.0,
+  // repetition_penalty=1.0. Chosen over the general set (temperature 1.0, presence_penalty 1.5)
+  // for the reason given for Qwen3.6: an agent's edits and tool calls are precise work.
+  sampling: {
+    temperature: 0.6,
+    topP: 0.95,
+    topK: 20,
+    minP: 0.0,
+    presencePenalty: 0.0,
+    repeatPenalty: 1.0,
+  },
+  // Card and template: no reasoning-effort levels.
+  defaultEffort: null,
+  // Card, "Best Practices" 2: "an output length of 32,768 tokens for most queries".
+  maxOutputTokens: 32_768,
+  compactionThreshold: 0.65,
+  // Card: no advice. chat_template.jinja renders every entry of message.tool_calls.
+  parallelToolCalls: true,
+  // Thinking is the template's default and is wanted. The template has no option to keep
+  // earlier reasoning (Qwen3.6's preserve_thinking came later); it drops reasoning from before
+  // the latest user message, as the card's "No Thinking Content in History" asks.
+  chatTemplateKwargs: null,
+};
+
+/**
+ * Ornith-1.5-9B (dense, thinking on by default): Qwen3.5-9B further trained by its publisher for
+ * coding agents. Sources: https://huggingface.co/ornith-ai/Ornith-1.5-9B, its
+ * chat_template.jinja and the GGUF repo's embedded template, read on 2026-12-23.
+ */
+const ORNITH15: ModelProfileDetails = {
+  id: "ornith-1.5",
+  // Card, "For precise coding tasks": temperature=0.6, top_p=0.95, top_k=20, min_p=0.0,
+  // presence_penalty=0.0, repetition_penalty=1.0. (Its coding-agent benchmarks ran at
+  // temperature 1.0; the card's own coding set is used, as for Qwen3.5.)
+  sampling: {
+    temperature: 0.6,
+    topP: 0.95,
+    topK: 20,
+    minP: 0.0,
+    presencePenalty: 0.0,
+    repeatPenalty: 1.0,
+  },
+  // Card and template: no reasoning-effort levels.
+  defaultEffort: null,
+  // No source gives a general value (its benchmarks allowed up to 131,072). Our choice: the same
+  // ceiling as Qwen3.5, whose card does give one.
+  maxOutputTokens: 32_768,
+  compactionThreshold: 0.65,
+  // Card: no advice. chat_template.jinja renders every entry of message.tool_calls.
+  parallelToolCalls: true,
+  // The template differs from Qwen3.5's in one place: it keeps the reasoning of every earlier
+  // reply, so nothing needs sending to get the behaviour Qwen3.6 gets from preserve_thinking.
+  chatTemplateKwargs: null,
+};
+
+/**
  * Laguna XS 2.1 (sparse, 3B active, thinking optional).
  * Sources: https://huggingface.co/poolside/Laguna-XS-2.1 (the GGUF repo's card gives no
  * settings).
@@ -179,7 +243,7 @@ export const DEFAULT_PROFILE: ModelProfileDetails = {
 };
 
 const PROFILES: ReadonlyMap<string, ModelProfileDetails> = new Map(
-  [QWEN38, QWEN36, LAGUNA_XS_21, GPT_OSS, MINICPM5].map((p) => [p.id, p]),
+  [QWEN38, QWEN36, QWEN35, ORNITH15, LAGUNA_XS_21, GPT_OSS, MINICPM5].map((p) => [p.id, p]),
 );
 
 /** The profile ids we ship, in a fixed order. */

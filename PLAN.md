@@ -56,7 +56,7 @@ Community reports on local coding agents repeat the same complaints: malformed t
 - Copying Claude Code's visual design. We match the layout conventions and workflow; the look, icons and wording are our own (section 12).
 - For Dawgs: a computer in the cloud, reaching a dawg from a phone or a chat service, and dawgs shared between people. A dawg lives on this Mac and uses the same local model as the coding sessions.
 
-**Target hardware.** Apple Silicon with 24 GB or more of unified memory, macOS 14 or later. The design target is 64 GB and up, running the strongest open models available. Intel Macs can launch the app and attach to a remote endpoint, but are not an inference target.
+**Target hardware.** Apple Silicon, macOS 14 or later. Every Apple silicon Mac gets a catalog model, from a small one on 8 GB; 24 GB and up runs the models the product is built around. The design target is 64 GB and up, running the strongest open models available. Intel Macs can launch the app and attach to a remote endpoint, but are not an inference target.
 
 **Small machines do not shape the design.** No feature, tool or prompt is cut, simplified or gated to suit small models. A user can still load a small model by hand on a 16 GB Mac, and getting that to work is useful practice, but it is best-effort and never a reason to hold a capability back.
 
@@ -158,13 +158,15 @@ dawg-code/
 
 | Memory | Default model                               | Download | Context to set | Note                                                                                                                        |
 | ------ | ------------------------------------------- | -------- | -------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| 8 GB   | Qwen3.5-4B, 4-bit                           | 2.5 GB   | 32K            | Text only. Added on 2026-12-23 so that every Apple silicon Mac has a catalog model                                          |
+| 16 GB  | Ornith-1.5-9B, 5-bit                        | 6.6 GB   | 64K            | Text only; Qwen3.5-9B with image input (6.6 GB with its projector) beside it. Added on 2026-12-23                           |
 | 24 GB  | gpt-oss-20b, 4-bit                          | 11.6 GB  | 48–64K         | Text only                                                                                                                   |
 | 32 GB  | Qwen3.8-27B, 4-bit                          | 16.6 GB  | 64K            | On base and Pro chips prefer the sparse Qwen3.6-35B-A3B (18 GB): much faster prompt processing. Laguna XS 2.1 (20 GB) needs 36 GB |
 | 48 GB  | Qwen3.8-27B, 6-bit                          | 22 GB    | 128K           |                                                                                                                             |
 | 64 GB  | Qwen3.8-27B, 8-bit                          | 29 GB    | 200K+          |                                                                                                                             |
 | 128 GB | Qwen3.8-27B, 8-bit, with 3–4 subagent slots | 29 GB    | 262K           | Larger sparse models (Laguna S 2.1, gpt-oss-120b, about 65–70 GB) become the default only if they beat the 27B on our suite |
 
-Nothing below 24 GB is in the catalog. Any GGUF file can still be loaded by hand.
+Until 2026-12-23 nothing below 24 GB was in the catalog. The 8 GB and 16 GB entries were added then, at the owner's request, so that any Apple silicon Mac has a model to choose. They rank below every larger entry, so they are the recommendation only where nothing larger fits. Any GGUF file can still be loaded by hand.
 
 The catalog itself now lives in `catalog/catalog.json`, with each file's commit, size and SHA-256 confirmed against Hugging Face. That file, not this table, is the source of truth.
 
@@ -282,7 +284,7 @@ Not legal advice; these are the practical rules the project follows.
 | 1   | How much memory will the upgraded Mac have?     | Assume 64 GB or more                     |
 | 2   | Own engine (path A) or embed OpenCode (path B)? | Path A with the Phase 2 fallback trigger |
 | 3   | Licence                                         | Apache-2.0                               |
-| 4   | Smallest memory tier in the catalog             | 24 GB                                    |
+| 4   | Smallest memory tier in the catalog             | 8 GB (decided on 2026-12-23)             |
 | 5   | Project config directory name                   | `.dawg/`                                 |
 | 6   | Dawgs: what matters most to the owner?          | Answered on 2026-12-11 (below)           |
 | 7   | Dawgs: stay in the menu bar after Quit?         | Off. The app asks once, at the first job |

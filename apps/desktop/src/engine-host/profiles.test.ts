@@ -42,6 +42,9 @@ describe("profileIdForModel", () => {
     expect(profileIdForModel("remote:1f3a9c/gpt-oss-120b")).toBe("gpt-oss");
     // The helper's grant names its catalog id.
     expect(profileIdForModel("minicpm5-1b-q8")).toBe("minicpm5");
+    // The small-Mac catalog models, by catalog id and by file name.
+    expect(profileIdForModel("qwen3.5-4b-q4")).toBe("qwen3.5");
+    expect(profileIdForModel("/models/Ornith-1.5-9B-Q5_K_M.gguf")).toBe("ornith-1.5");
     expect(profileIdForModel("/models/qwen3.8/other.gguf")).toBeNull();
   });
 });

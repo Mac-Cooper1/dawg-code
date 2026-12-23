@@ -55,7 +55,8 @@ app at it: `node packages/mock-model/src/cli.ts --script <file.json> --port 0` p
 
 In a plain browser (the renderer served by Vite, with the in-memory bridge), `?models=none`
 starts with nothing installed, so the welcome screen shows, and `?models=small` pretends to be a
-16 GB Mac that no catalog model fits. Without it, every mock model is installed.
+16 GB Mac that no model in the mock catalog fits (the real catalog has models for every Apple
+silicon Mac). Without it, every mock model is installed.
 
 The model manager (`src/main/models`) keeps what it installs in `<data root>/models.json`, and
 remote servers' keys encrypted with the Keychain (Electron's `safeStorage`) in

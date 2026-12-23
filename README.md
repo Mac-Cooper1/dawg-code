@@ -26,7 +26,7 @@ Pick the file for your Mac. Apple menu → About This Mac shows "Chip" on Apple 
 | Apple silicon | `dawg-code-<version>-arm64.dmg` | Downloads models and runs them on the Mac.                                                  |
 | Intel         | `dawg-code-<version>-x64.dmg`   | Best-effort. It connects to a model on another computer. Catalog models need Apple silicon. |
 
-Both need macOS 14 or later. Catalog models need 24 GB of memory or more; with less, you can still add a model file of your own or connect to a server.
+Both need macOS 14 or later. Every Apple silicon Mac gets a catalog model: an 8 GB Mac runs a small one, and more memory brings larger, more capable models. You can also add a model file of your own or connect to a server.
 
 Open the `.dmg` and drag Dawg Code to Applications.
 
