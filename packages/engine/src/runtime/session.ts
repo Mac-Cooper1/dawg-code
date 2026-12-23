@@ -1758,7 +1758,15 @@ export class SessionRuntime {
       ...((this.#agents?.workflows.list().length ?? 0) === 0
         ? {}
         : { workflows: this.#agents?.workflows.list() ?? [] }),
+      // 0.1.1: what every request starts with, so a client can warn that a window is small.
+      contextPrefix: this.#contextPrefix(),
     };
+  }
+
+  /** The prefix's parts of `#contextEstimate`: the estimate for a request with no messages. */
+  #contextPrefix(): Omit<ContextBreakdown, "messages"> {
+    const { messages: _none, ...prefix } = this.#contextEstimate([]);
+    return prefix;
   }
 
   // -------------------------------------------------------------------------------------------

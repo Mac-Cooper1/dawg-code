@@ -1,5 +1,6 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { createTokenEstimator, type JsonSchema } from "@dawg/engine";
 import { httpError, stalled, text, toolCall } from "@dawg/mock-model";
 import {
   createClient,
@@ -23,6 +24,30 @@ function lastUserText(h: Harness, request = -1): string {
   const messages = h.mock.messages(request) as { role: string; content: unknown }[];
   const user = messages.filter((m) => m.role === "user").at(-1);
   return JSON.stringify(user?.content ?? "");
+}
+
+/** Estimated tokens of a chat request's system message and tool definitions, as the engine counts them. */
+function prefixTokensOf(body: unknown): number {
+  const request = body as {
+    messages: { role: string; content: unknown }[];
+    tools?: { function: { name: string; description: string; parameters: JsonSchema } }[];
+  };
+  const estimator = createTokenEstimator();
+  const empty = estimator.estimate({ messages: [], tools: [] });
+  const system = request.messages.find((m) => m.role === "system");
+  const tools = (request.tools ?? []).map(({ function: f }) => ({
+    name: f.name,
+    description: f.description,
+    parameters: f.parameters,
+  }));
+  const systemTokens =
+    system === undefined
+      ? 0
+      : estimator.estimate({
+          messages: [{ role: "system", content: String(system.content) }],
+          tools: [],
+        }) - empty;
+  return systemTokens + estimator.estimate({ messages: [], tools }) - empty;
 }
 
 describe("usage", () => {
@@ -502,6 +527,14 @@ describe("reasoning effort and context size", () => {
     expect(small.code).toBe(EXIT.ok);
     expect(small.stderr).toContain("context window is 8,192 tokens");
     expect(small.stdout.trim()).toBe("Small.");
+    // 0.1.1: the figure it quotes is what the request started with, every tool it carried
+    // counted (it once counted a fixed few and said about 6,000 when 10,000 went out).
+    const quoted = /starts with about ([\d,]+) tokens/.exec(small.stderr)?.[1];
+    expect(quoted).toBeDefined();
+    const sent = prefixTokensOf(h.mock.chatRequests[0]?.body);
+    expect(sent).toBeGreaterThan(8_192);
+    expect(Math.abs(Number(quoted?.replaceAll(",", "")) - sent)).toBeLessThanOrEqual(150);
+    expect(small.stderr).toContain("more than the window holds");
     await h.close();
 
     h = await startHarness({ script: [text("Big.")], mock: { contextWindow: 32_768 } });

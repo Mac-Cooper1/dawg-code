@@ -375,7 +375,7 @@ export function serveAcp(stream: Stream, deps: AcpAgentDeps): AcpAgent {
     if (approved !== null) session.addNotice("Project code approved for this run", approved);
     const waiting = await projectCodeNotice(snapshot.session.projectDir);
     if (waiting !== null) session.addNotice("Project code was not run", waiting);
-    const warning = contextWindowWarning(snapshot.modelInfo?.contextWindow ?? 0);
+    const warning = contextWindowWarning(snapshot);
     if (warning !== null) log(warning);
     return session;
   };

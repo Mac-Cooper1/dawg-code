@@ -11,6 +11,7 @@ import {
   BackgroundTaskSchema,
   CommandInfoSchema,
   CompatReportSchema,
+  ContextPrefixSchema,
   EffortSchema,
   ForkPointSchema,
   HookInfoSchema,
@@ -153,6 +154,12 @@ export const SessionSnapshotSchema = z.object({
   schedules: schedules.SchedulesStateSchema.optional(),
   /** Added (Phase 5, round 7): the session's workflow runs, oldest first (workflows.ts). */
   workflows: z.array(workflows.WorkflowRunSchema).optional(),
+  /**
+   * Added (0.1.1): the estimated tokens every request starts with, before any message: the
+   * engine's system prompt, the instruction files and the definitions of the tools the session
+   * is offered now. Clients warn with it when that leaves little of the window.
+   */
+  contextPrefix: ContextPrefixSchema.optional(),
 });
 export type SessionSnapshot = z.infer<typeof SessionSnapshotSchema>;
 

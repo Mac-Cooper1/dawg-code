@@ -448,6 +448,13 @@ export const ContextBreakdownSchema = z.object({
 });
 export type ContextBreakdown = z.infer<typeof ContextBreakdownSchema>;
 
+/**
+ * Added (0.1.1): what every request of a session starts with before any message, by part: the
+ * breakdown without the conversation. Estimated by the engine.
+ */
+export const ContextPrefixSchema = ContextBreakdownSchema.omit({ messages: true });
+export type ContextPrefix = z.infer<typeof ContextPrefixSchema>;
+
 export const UsageSchema = z.object({
   /** The endpoint's real context window, in tokens. */
   contextWindow: z.number().int().nonnegative(),
