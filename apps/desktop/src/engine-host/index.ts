@@ -137,7 +137,7 @@ parentPort.on("message", (event: { data: unknown }) => {
   }
   // Review: dawg-code is on its way out, and the models go once this is answered.
   void Promise.resolve(engine?.stopRuns?.())
-    .then(() => log("The dawgs' runs have stopped: dawg-code is quitting."))
+    .then(() => log("The dawgs' runs have stopped: Dawg Code is quitting."))
     .catch((error: unknown) => {
       log(`Stopping the runs failed: ${error instanceof Error ? error.message : String(error)}`);
     })

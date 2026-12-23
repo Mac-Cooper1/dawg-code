@@ -142,7 +142,7 @@ describe("a dawg's confinement", () => {
       "It is gone.",
       null,
       "It is gone.",
-      "That is dawg-code's data folder, a folder in it, or one that holds it: the dawgs and their chats are kept there.",
+      "That is Dawg Code's data folder, a folder in it, or one that holds it: the dawgs and their chats are kept there.",
     ]);
     expect(later.folders[0]?.broken).toMatch(/has become a link/);
     expect(later.readFolders).toEqual([]);

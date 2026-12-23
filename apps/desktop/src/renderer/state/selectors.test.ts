@@ -474,7 +474,7 @@ describe("selectTitleBar", () => {
     expect(selectTitleBar(state)).toBe(view);
     expect(selectTitleBar(withSelection(state, null))).toMatchObject({
       sessionId: null,
-      title: "dawg-code",
+      title: "Dawg Code",
       changes: null,
     });
   });

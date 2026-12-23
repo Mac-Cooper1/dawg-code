@@ -85,11 +85,11 @@ export function askedEvent(text: string): MockEvent | null {
 /** Why the person is asked, in the engine's words. */
 const REASONS: Readonly<Record<DawgTrigger["kind"], (name: string) => string>> = {
   folder: (name) =>
-    `It runs as ${name}, in its own folder and under its own limits, with nobody watching, while dawg-code is open. What changes there while dawg-code is closed is not seen, nor what changes while a run of ${name}'s own may be writing there. Its report comes to Activity. You can pause or delete it in Jobs.`,
+    `It runs as ${name}, in its own folder and under its own limits, with nobody watching, while Dawg Code is open. What changes there while Dawg Code is closed is not seen, nor what changes while a run of ${name}'s own may be writing there. Its report comes to Activity. You can pause or delete it in Jobs.`,
   command: (name) =>
-    `Your yes keeps this command running, in ${name}'s sandbox and with nobody watching, while dawg-code is open. It is started again when it ends, and it is for this command alone; a script it runs from ${name}'s own folder is one ${name} can change. Each run works as ${name}, under its own limits, and its report comes to Activity. You can pause or delete it in Jobs.`,
+    `Your yes keeps this command running, in ${name}'s sandbox and with nobody watching, while Dawg Code is open. It is started again when it ends, and it is for this command alone; a script it runs from ${name}'s own folder is one ${name} can change. Each run works as ${name}, under its own limits, and its report comes to Activity. You can pause or delete it in Jobs.`,
   "pull-request": (name) =>
-    `dawg-code looks at these checks every few minutes while it is open, signed in as you, and at no other repository or pull request. Each run works as ${name}, in its own folder and under its own limits, with nobody watching, and its report comes to Activity. You can pause or delete it in Jobs.`,
+    `Dawg Code looks at these checks every few minutes while it is open, signed in as you, and at no other repository or pull request. Each run works as ${name}, in its own folder and under its own limits, with nobody watching, and its report comes to Activity. You can pause or delete it in Jobs.`,
 };
 
 export function eventReason(

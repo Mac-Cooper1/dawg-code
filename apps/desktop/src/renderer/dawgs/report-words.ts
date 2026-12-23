@@ -171,7 +171,7 @@ export const REPORT_WORDS = {
 
   // Settings → Dawgs. ----------------------------------------------------------------------------
   settingsLead:
-    "What every dawg may use when it works with nobody watching, and what dawg-code does while you are away.",
+    "What every dawg may use when it works with nobody watching, and what Dawg Code does while you are away.",
   pauseHeading: "Pause all",
   pauseTitle: "Pause all dawgs",
   pauseText:

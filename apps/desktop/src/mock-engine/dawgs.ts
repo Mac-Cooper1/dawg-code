@@ -273,7 +273,7 @@ export class MockDawgs {
     if (this.#dawgs.size + this.#unreadable.size >= DAWG_LIMITS.dawgs) {
       throw new RpcError(
         ErrorCodes.InvalidState,
-        `There are ${DAWG_LIMITS.dawgs} dawgs, the most dawg-code keeps. Delete one first.`,
+        `There are ${DAWG_LIMITS.dawgs} dawgs, the most Dawg Code keeps. Delete one first.`,
       );
     }
     const name = line("name", params.name, DAWG_LIMITS.nameCharacters);

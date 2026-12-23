@@ -259,7 +259,7 @@ ${first}return await agent('Find the launch date.', { dawg: 'scout' })`;
       // An editor that allows whatever it is asked, as one set to do so would.
       ed.answer = allowOnce;
       const where =
-        "Only the person can answer this, in the dawg-code app or with `dawg` at a terminal.";
+        "Only the person can answer this, in the Dawg Code app or with `dawg` at a terminal.";
       const done = await ed.agent.request("session/prompt", {
         sessionId,
         prompt: [{ type: "text", text: "Run the workflow." }],

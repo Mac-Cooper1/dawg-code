@@ -31,7 +31,7 @@ describe("where the tools are", () => {
     await grantHandoffs(h, rex, scout);
     laneFor(h, "scout", "scout", text("Found."));
     h.mock.addLane("helper", {
-      match: { system: "You are a dawg-code subagent" },
+      match: { system: "You are a Dawg Code subagent" },
       replies: [text("A helper's answer.")],
     });
     h.mock.addReplies(
@@ -53,7 +53,7 @@ describe("where the tools are", () => {
     expect(toolsOf(toScout)).toEqual(expect.arrayContaining(["DawgList", "DawgSend"]));
     const helper = h.mock.chatRequests
       .map((r) => r.body as { tools?: { function: { name: string } }[]; messages: unknown[] })
-      .find((body) => JSON.stringify(body.messages[0]).includes("You are a dawg-code subagent"));
+      .find((body) => JSON.stringify(body.messages[0]).includes("You are a Dawg Code subagent"));
     expect(helper).toBeDefined();
     expect(helper?.tools?.map((tool) => tool.function.name)).not.toContain("DawgSend");
 

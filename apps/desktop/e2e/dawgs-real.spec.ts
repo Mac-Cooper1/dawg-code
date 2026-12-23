@@ -324,7 +324,7 @@ test("deleting waits for another process to close the dawg's chat, then goes to 
   await expect(row("Scout")).toBeVisible();
   // The window comes back to Scout, whose chat it cannot open: it says why.
   await expect(main().getByText("The chat with Scout could not be opened.")).toBeVisible();
-  await expect(main().getByText(/This chat with Scout is open in another dawg-code/)).toBeVisible();
+  await expect(main().getByText(/This chat with Scout is open in another Dawg Code/)).toBeVisible();
   await shoot("real-22-chat-open-elsewhere", "light");
   await rowMenu("Scout", "Delete…");
   const dialog = page.getByRole("alertdialog", { name: "Delete Scout?" });
@@ -332,7 +332,7 @@ test("deleting waits for another process to close the dawg's chat, then goes to 
   // In the engine's words alone, which say that nothing was deleted.
   await expect(
     page.getByText(
-      "A chat with Scout is open in another dawg-code, so nothing was deleted. Close it there first.",
+      "A chat with Scout is open in another Dawg Code, so nothing was deleted. Close it there first.",
       { exact: true },
     ),
   ).toBeVisible();

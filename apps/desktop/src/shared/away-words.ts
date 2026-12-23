@@ -35,7 +35,7 @@ function waitsInWords(ask: {
   scheduled: readonly string[];
   jobs: number;
 }): string | null {
-  const until = "runs until you open dawg-code again:";
+  const until = "runs until you open Dawg Code again:";
   const waits = `${count(ask.messages)} ${ask.messages === 1 ? "message waits" : "messages wait"}, for ${namesInWords(ask.waiting)}.`;
   if (ask.scheduled.length === 0) {
     return ask.waiting.length === 0 ? null : `no message waiting in an inbox ${until} ${waits}`;
@@ -47,18 +47,18 @@ function waitsInWords(ask: {
 
 export const AWAY_WORDS = {
   // The menu bar item. ---------------------------------------------------------------------------
-  trayName: "dawg-code",
+  trayName: "Dawg Code",
   working: "Working",
   needsYou: "Needs you",
   nobodyWorking: "Nobody is working",
   pauseAll: "Pause all dawgs",
   resumeAll: "Resume all dawgs",
-  openApp: "Open dawg-code",
+  openApp: "Open Dawg Code",
   quitCompletely: "Quit completely",
 
   // The Quit question. ---------------------------------------------------------------------------
-  quitTitle: "Quit dawg-code?",
-  quitCompletelyTitle: "Quit dawg-code completely?",
+  quitTitle: "Quit Dawg Code?",
+  quitCompletelyTitle: "Quit Dawg Code completely?",
   /**
    * What stops, by name: runs at work stop where they are, and neither a job (milestone 15) nor a
    * message waiting in an inbox runs until dawg-code is opened again.
@@ -74,7 +74,7 @@ export const AWAY_WORDS = {
   }): string => {
     // Review: the engine host is too busy to say who; that something stops is still true.
     if (ask.unsure) {
-      return `Dawgs are working. ${ask.completely ? "They stop" : "If you quit, they stop"} where they are, and no job or waiting message runs until you open dawg-code again.`;
+      return `Dawgs are working. ${ask.completely ? "They stop" : "If you quit, they stop"} where they are, and no job or waiting message runs until you open Dawg Code again.`;
     }
     const waits = waitsInWords(ask);
     if (ask.working.length === 0) return waits === null ? "" : capital(waits);
@@ -91,14 +91,14 @@ export const AWAY_WORDS = {
   keepWorking: "Keep them working in the menu bar",
   cancel: "Cancel",
   keepHint:
-    "Keeping them working turns on “Keep dawgs working after dawg-code quits” in Settings → Dawgs.",
+    "Keeping them working turns on “Keep dawgs working after Dawg Code quits” in Settings → Dawgs.",
 
   // Settings → Dawgs. ------------------------------------------------------------------------------
   awayHeading: "Working while you are away",
-  keepTitle: "Keep dawgs working after dawg-code quits",
+  keepTitle: "Keep dawgs working after Dawg Code quits",
   keepText:
-    "Quit closes the windows and leaves dawg-code in the menu bar, with no Dock icon. “Quit completely” is in its menu.",
-  loginTitle: "Open dawg-code when you log in",
+    "Quit closes the windows and leaves Dawg Code in the menu bar, with no Dock icon. “Quit completely” is in its menu.",
+  loginTitle: "Open Dawg Code when you log in",
   loginText: "Hidden, in the menu bar, so jobs run though you have not opened it.",
   awakeTitle: "Keep the Mac awake while a run works",
   awakeText: "Only from idle sleep, and the display still sleeps. Closing the lid still sleeps it.",
@@ -110,10 +110,10 @@ export const AWAY_WORDS = {
   onBattery: "On battery: nothing starts by itself until the Mac is plugged in.",
   /** Which process runs the dawgs' work when dawg-code does not. */
   hostElsewhere: (who: string, pid: number, host: string, since: string, lock: string) =>
-    `${who} runs your dawgs’ work now (process ${pid} on ${host}, since ${since}), so nothing starts here by itself. dawg-code takes it over when that one stops. If no such process runs, delete ${lock}`,
+    `${who} runs your dawgs’ work now (process ${pid} on ${host}, since ${since}), so nothing starts here by itself. Dawg Code takes it over when that one stops. If no such process runs, delete ${lock}`,
   hostWho: (by: "app" | "terminal" | "other") =>
     by === "app"
-      ? "Another dawg-code"
+      ? "Another Dawg Code"
       : by === "terminal"
         ? "dawg dawgs host in a terminal"
         : "Another process",
@@ -124,8 +124,8 @@ export const AWAY_WORDS = {
   offerTitle: "Your first job.",
   /** `off` when neither is on yet. */
   offerText: (off: boolean) =>
-    `Jobs run while dawg-code is open, even with no window. Two things you may want with them${off ? ", both off now" : ""}:`,
-  offerKeepText: "dawg-code stays in the menu bar, with no window and no Dock icon.",
+    `Jobs run while Dawg Code is open, even with no window. Two things you may want with them${off ? ", both off now" : ""}:`,
+  offerKeepText: "Dawg Code stays in the menu bar, with no window and no Dock icon.",
   offerLoginText: "Hidden, in the menu bar, so the job runs even if you have not opened it.",
   offerDone: "Done",
   offerHint: "Asked once. Both are in Settings → Dawgs.",

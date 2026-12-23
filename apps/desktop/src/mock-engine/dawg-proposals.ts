@@ -120,12 +120,12 @@ export const HIDDEN_PEPPER: GivenMockDawg = {
  */
 function folderProblem(asked: string): string | null {
   if (!asked.startsWith("/"))
-    return "This is not a whole path, from /, so dawg-code does not grant it.";
+    return "This is not a whole path, from /, so Dawg Code does not grant it.";
   if (/\/\.{1,2}(\/|$)|\/\/|.\/$/.test(asked)) {
     return "This path holds . or .., or an extra /. Only a folder asked for by its own path is granted.";
   }
   if (/\/\.dawg(\/|$)/.test(asked)) {
-    return "This is in dawg-code's data folder, which no dawg is ever granted.";
+    return "This is in Dawg Code's data folder, which no dawg is ever granted.";
   }
   return null;
 }
@@ -379,11 +379,11 @@ export function checkedMockAnswer(
       response.updatedInput === undefined
         ? { name, handle, role, description, instructions, tools, skills, picture, grants: [] }
         : DawgProposalAnswerSchema.safeParse(response.updatedInput).data;
-    if (answer === undefined) return refused("The answer does not hold what dawg-code needs.");
+    if (answer === undefined) return refused("The answer does not hold what Dawg Code needs.");
     if (dawgs.count() >= DAWG_LIMITS.dawgs) {
       throw new RpcError(
         ErrorCodes.InvalidState,
-        `There are ${DAWG_LIMITS.dawgs} dawgs, the most dawg-code keeps.`,
+        `There are ${DAWG_LIMITS.dawgs} dawgs, the most Dawg Code keeps.`,
       );
     }
     const lines = [
@@ -420,7 +420,7 @@ export function checkedMockAnswer(
       response.updatedInput === undefined
         ? suggested
         : DawgEditAnswerSchema.safeParse(response.updatedInput).data;
-    if (answer === undefined) return refused("The answer does not hold what dawg-code needs.");
+    if (answer === undefined) return refused("The answer does not hold what Dawg Code needs.");
     const { seen, ...texts } = answer as typeof answer & { seen?: Record<string, string> };
     const current = dawgs.current(dawgEdit.by.dawgId);
     for (const [field, text] of Object.entries(texts) as [string, string | undefined][]) {

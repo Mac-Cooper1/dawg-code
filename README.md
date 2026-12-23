@@ -1,4 +1,4 @@
-# dawg-code
+# Dawg Code
 
 A Mac desktop coding agent that runs local models. Download a model with one click and work with an agent that reads code, edits files and runs commands, entirely on your own machine. It is compatible with Claude Code configuration files, so an existing setup carries over.
 
@@ -9,7 +9,7 @@ This project is independent. It is not affiliated with, endorsed by, or sponsore
 ## Documents
 
 - [User guide](docs/user-guide.md) — installing, models, sessions, permissions, an existing Claude Code setup, diagnostics.
-- [Compatibility](docs/compatibility.md) — Claude Code's features, and what dawg-code does with each.
+- [Compatibility](docs/compatibility.md) — Claude Code's features, and what Dawg Code does with each.
 - [CONTRIBUTING.md](CONTRIBUTING.md) — toolchain, tests and the rules for working in this repository.
 - [SECURITY.md](SECURITY.md) — how to report a vulnerability privately.
 - [PLAN.md](PLAN.md) — what is being built and why.
@@ -28,7 +28,7 @@ Pick the file for your Mac. Apple menu → About This Mac shows "Chip" on Apple 
 
 Both need macOS 14 or later. Catalog models need 24 GB of memory or more; with less, you can still add a model file of your own or connect to a server.
 
-Open the `.dmg` and drag dawg-code to Applications.
+Open the `.dmg` and drag Dawg Code to Applications.
 
 ### Opening an unsigned build
 
@@ -37,7 +37,7 @@ Until builds are signed and notarized, Gatekeeper refuses a downloaded copy, say
 - Clear the quarantine flag:
 
   ```sh
-  xattr -dr com.apple.quarantine /Applications/dawg-code.app
+  xattr -dr com.apple.quarantine "/Applications/Dawg Code.app"
   ```
 
 - Or try to open the app once, then choose Open Anyway in System Settings → Privacy & Security.
@@ -52,7 +52,7 @@ The Intel build also opens on an Apple silicon Mac, through Rosetta, but it cann
 
 ## Compatibility
 
-dawg-code reads Claude Code configuration files (`CLAUDE.md`, `.claude/skills`, `.claude/agents`, `.claude/commands`, hooks, `.mcp.json` and `.claude/launch.json`) so an existing setup carries over. It only reads them: dawg writes its own files under `.dawg/` and `~/.dawg/`, never under `.claude/`. [docs/compatibility.md](docs/compatibility.md) lists every feature and where it stands.
+Dawg Code reads Claude Code configuration files (`CLAUDE.md`, `.claude/skills`, `.claude/agents`, `.claude/commands`, hooks, `.mcp.json` and `.claude/launch.json`) so an existing setup carries over. It only reads them: dawg writes its own files under `.dawg/` and `~/.dawg/`, never under `.claude/`. [docs/compatibility.md](docs/compatibility.md) lists every feature and where it stands.
 
 Where a project's own files could widen what dawg may do, dawg is stricter than Claude Code on purpose. The sandbox for shell commands (`sandbox` in settings) is one such place:
 

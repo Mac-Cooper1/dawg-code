@@ -233,7 +233,7 @@ test("Rex asks for a job that starts on a folder, and only the person's yes make
   await expect(card.getByRole("region", { name: "The prompt each run is given" })).toContainText(
     PROMPT,
   );
-  await expect(card).toContainText("What changes there while dawg-code is closed is not seen");
+  await expect(card).toContainText("What changes there while Dawg Code is closed is not seen");
   await expect(row("Rex")).toHaveAccessibleName(/a new job/);
   expect(await triggersOnDisk()).toEqual([]);
   await shoot("triggers-real-40-card", "dark");
@@ -320,7 +320,7 @@ const left = (pids: number[]) => expect.poll(() => pids.filter(alive), { timeout
 const pressQuit = () =>
   app?.evaluate(({ app: electronApp }) => electronApp.quit()).catch(() => {}) ?? Promise.resolve();
 
-test.describe("a watch command, whatever way dawg-code goes", () => {
+test.describe("a watch command, whatever way Dawg Code goes", () => {
   test.skip(process.platform !== "darwin", "The app's sandbox is macOS's here");
   test.setTimeout(180_000);
 
@@ -349,9 +349,9 @@ test.describe("a watch command, whatever way dawg-code goes", () => {
     expect(pids.map(alive)).toEqual([true, true]);
 
     await pressQuit();
-    const asked = page.getByRole("alertdialog", { name: "Quit dawg-code?" });
+    const asked = page.getByRole("alertdialog", { name: "Quit Dawg Code?" });
     await expect(asked).toContainText(
-      "no job runs until you open dawg-code again: two are set, for Rex.",
+      "no job runs until you open Dawg Code again: two are set, for Rex.",
       { ignoreCase: true, timeout: 30_000 },
     );
     expect(pids.map(alive)).toEqual([true, true]);
@@ -365,7 +365,7 @@ test.describe("a watch command, whatever way dawg-code goes", () => {
     await left(pids).toEqual([]);
   });
 
-  test("goes on when dawg-code is opened again, to the terminal's host once it has closed, and back", async () => {
+  test("goes on when Dawg Code is opened again, to the terminal's host once it has closed, and back", async () => {
     await launch();
     const first = await started(2);
     await quit();

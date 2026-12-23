@@ -170,7 +170,7 @@ function dayAt(time: number): string {
 
 /** Why no job can be made while a dawg's jobs file cannot be read, in the engine's words. */
 const UNREAD =
-  "dawg-code's file of this dawg's jobs (jobs.json) is not used: it does not hold what dawg-code writes there. It may be a newer dawg-code's, so it is left as it is. No job can be made until you mend the file or remove it.";
+  "Dawg Code's file of this dawg's jobs (jobs.json) is not used: it does not hold what Dawg Code writes there. It may be a newer Dawg Code's, so it is left as it is. No job can be made until you mend the file or remove it.";
 
 /** Milestone 18: why no more commands are kept running for a dawg, in the engine's words. */
 const noRoom = (name: string) =>
@@ -276,7 +276,7 @@ export class MockDawgJobs {
       const parsed = parseMockCron(cron);
       if (parsed === null) {
         refused(
-          "This is not a schedule dawg-code can read. Give five fields: minute, hour, day of the month, month and day of the week.",
+          "This is not a schedule Dawg Code can read. Give five fields: minute, hour, day of the month, month and day of the week.",
           "cron",
         );
       }
@@ -434,7 +434,7 @@ export class MockDawgJobs {
       reason:
         event !== null
           ? eventReason(event.event, by.name)
-          : `It runs as ${by.name}, in its own folder and under its own limits, with nobody watching, while dawg-code is open. Its report comes to Activity. You can pause, change or delete it in Jobs.`,
+          : `It runs as ${by.name}, in its own folder and under its own limits, with nobody watching, while Dawg Code is open. Its report comes to Activity. You can pause, change or delete it in Jobs.`,
       suggestions: [],
       onceOnly: true,
       dawgJob: ask,
@@ -493,7 +493,7 @@ export class MockDawgJobs {
         response.updatedInput === undefined
           ? { name: ask.name }
           : DawgJobAnswerSchema.safeParse(response.updatedInput).data;
-      if (answer === undefined) return refused("The answer does not hold what dawg-code needs.");
+      if (answer === undefined) return refused("The answer does not hold what Dawg Code needs.");
       const name = answer.name.trim();
       const problem = nameProblem(name);
       if (problem !== null) refused(problem, "name");

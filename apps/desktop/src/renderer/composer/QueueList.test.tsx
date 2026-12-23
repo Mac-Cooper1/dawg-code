@@ -19,8 +19,8 @@ describe.each(THEMES)("QueueList (%s)", (theme) => {
       theme,
     );
     const items = screen.getAllByRole("listitem");
-    expect(items[0]).toHaveTextContent("Held: then this · not sent before dawg-code quit");
-    expect(items[0]).toHaveTextContent("Its 2 images were not kept when dawg-code quit.");
+    expect(items[0]).toHaveTextContent("Held: then this · not sent before Dawg Code quit");
+    expect(items[0]).toHaveTextContent("Its 2 images were not kept when Dawg Code quit.");
     expect(items[1]).toHaveTextContent("not sent, because you stopped the turn");
     expect(items[1]).not.toHaveTextContent("not kept");
     expect(items[2]).toHaveTextContent("Queued: next · sends when this turn ends");
@@ -31,12 +31,12 @@ describe.each(THEMES)("QueueList (%s)", (theme) => {
 
 describe("imagesNotKeptText", () => {
   it("counts in words a person reads", () => {
-    expect(imagesNotKeptText(1, "its")).toBe("Its image was not kept when dawg-code quit.");
+    expect(imagesNotKeptText(1, "its")).toBe("Its image was not kept when Dawg Code quit.");
     expect(imagesNotKeptText(1, "draft")).toBe(
-      "The image attached here was not kept when dawg-code quit.",
+      "The image attached here was not kept when Dawg Code quit.",
     );
     expect(imagesNotKeptText(3, "draft")).toBe(
-      "The 3 images attached here were not kept when dawg-code quit.",
+      "The 3 images attached here were not kept when Dawg Code quit.",
     );
   });
 });

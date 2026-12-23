@@ -372,7 +372,7 @@ export function onlyThePersonCard(request: PermissionRequest): boolean {
  */
 export function personOnlyRefusal(request: PermissionRequest): string {
   const terminal = request.dawgStep === undefined ? "dawg dawgs chat" : "dawg";
-  return `Only the person can answer this, in the dawg-code app or with \`${terminal}\` at a terminal.`;
+  return `Only the person can answer this, in the Dawg Code app or with \`${terminal}\` at a terminal.`;
 }
 
 export const PermissionResponseSchema = z.discriminatedUnion("behavior", [

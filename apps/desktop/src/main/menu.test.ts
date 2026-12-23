@@ -92,7 +92,7 @@ function sampleModel(overrides: Partial<MenuModel> = {}): MenuModel {
         label: "Export diagnostics…",
         enabled: true,
       },
-      { type: "item", id: "help.github", label: "dawg-code on GitHub", enabled: true },
+      { type: "item", id: "help.github", label: "Dawg Code on GitHub", enabled: true },
     ],
     dock: [
       { type: "item", id: "dock.needs-you", label: "Needs you", enabled: false },
@@ -112,7 +112,7 @@ function sampleModel(overrides: Partial<MenuModel> = {}): MenuModel {
 
 function options(overrides: Partial<MenuOptions> = {}): MenuOptions {
   return {
-    appName: "dawg-code",
+    appName: "Dawg Code",
     isDev: false,
     platform: "darwin",
     model: sampleModel(),
@@ -165,7 +165,7 @@ describe("the menu bar", () => {
   it("has macOS's menus in their places, with dawg's Session menu", () => {
     const template = menuTemplate(options());
     expect(template.map((item) => item.label ?? item.role)).toEqual([
-      "dawg-code",
+      "Dawg Code",
       "File",
       "Edit",
       "View",
@@ -178,7 +178,7 @@ describe("the menu bar", () => {
 
   it("keeps the roles, with the notices and Settings… after About", () => {
     const template = menuTemplate(options());
-    expect(roles(menuNamed(template, "dawg-code"))).toEqual([
+    expect(roles(menuNamed(template, "Dawg Code"))).toEqual([
       "about",
       "app.thirdPartyNotices",
       "separator",
@@ -315,7 +315,7 @@ describe("the menu bar", () => {
     const template = menuTemplate(options({ model: null }));
     expect(template.some((item) => item.label === "Session")).toBe(false);
     expect(roles(menuNamed(template, "File"))).toEqual(["close"]);
-    expect(roles(menuNamed(template, "dawg-code")).slice(0, 3)).toEqual([
+    expect(roles(menuNamed(template, "Dawg Code")).slice(0, 3)).toEqual([
       "about",
       "app.thirdPartyNotices",
       "separator",
@@ -377,7 +377,7 @@ function harness(): Harness {
   };
   h.deps = {
     template: {
-      appName: "dawg-code",
+      appName: "Dawg Code",
       isDev: false,
       platform: "darwin",
       onRestartEngineHost() {},

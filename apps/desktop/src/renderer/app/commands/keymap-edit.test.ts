@@ -258,7 +258,7 @@ describe("conflicts before saving", () => {
   it("say what macOS and the menus do with a key", () => {
     expect(conflicts("palette.toggle", "cmd+q")).toContainEqual({
       kind: "system",
-      message: expect.stringContaining("quits dawg-code"),
+      message: expect.stringContaining("quits Dawg Code"),
     });
     expect(conflicts("mode.cycle", "ctrl+a", [], "Chat")).toContainEqual({
       kind: "system",

@@ -28,7 +28,7 @@ import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { z } from "zod";
-import { PRODUCT_NAME } from "../electron-builder.config.ts";
+import { ARTIFACT_NAME, PRODUCT_NAME } from "../electron-builder.config.ts";
 import { compareVersions, isPrerelease } from "../src/main/updates/version.ts";
 import {
   CHANNEL_FEED_SCHEMA,
@@ -49,11 +49,11 @@ export const CHANNELS: readonly UpdateChannel[] = ["stable", "beta"];
 
 /**
  * The name electron-builder gives a release file (its `artifactName`,
- * `${productName}-${version}-${arch}.${ext}`): `dawg-code-1.2.0-arm64.zip`. The release workflow
+ * `dawg-code-${version}-${arch}.${ext}`): `dawg-code-1.2.0-arm64.zip`. The release workflow
  * checks for these names too; update-feed.test.ts checks the config still matches.
  */
 export function artifactFileName(version: string, arch: UpdateArch, ext: "zip" | "dmg"): string {
-  return `${PRODUCT_NAME}-${version}-${arch}.${ext}`;
+  return `${ARTIFACT_NAME}-${version}-${arch}.${ext}`;
 }
 
 /** The parts of a GitHub release the feeds read; everything else is ignored. */
@@ -229,7 +229,7 @@ async function main(argv: string[]): Promise<number> {
     const problems = checkPublished(releases, values.expect);
     for (const problem of problems) console.error(`::warning::${problem}`);
     // A draft or a missing release means the list is not what the event said: stop.
-    if (problems.some((problem) => !problem.includes(" has no dawg-code-"))) return 1;
+    if (problems.some((problem) => !problem.includes(` has no ${ARTIFACT_NAME}-`))) return 1;
   }
   const output = buildFeeds(releases);
   for (const { file, contents } of feedFiles(output)) {

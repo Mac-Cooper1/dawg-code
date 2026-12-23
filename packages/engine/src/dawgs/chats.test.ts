@@ -292,7 +292,7 @@ describe("a chat that is shortened", () => {
 });
 
 describe("a chat's start", () => {
-  it("is made again after an update of dawg-code, whose tools are no longer the old ones", async () => {
+  it("is made again after an update of Dawg Code, whose tools are no longer the old ones", async () => {
     h = await startChats([text("Yes."), text("Yes.")]);
     const id = await h.make();
     const chat = await h.engine.chats.open(id, MAIN);
@@ -310,7 +310,7 @@ describe("a chat's start", () => {
   it.each([
     ["missing", null],
     ["no JSON", "{"],
-    ["not what dawg-code writes", JSON.stringify({ v: 1, start: { system: 7 } })],
+    ["not what Dawg Code writes", JSON.stringify({ v: 1, start: { system: 7 } })],
     ["newer", JSON.stringify({ v: 2 })],
   ])("is made again when its file is %s", async (_what, content) => {
     h = await startChats([text("Yes."), text("Yes.")]);

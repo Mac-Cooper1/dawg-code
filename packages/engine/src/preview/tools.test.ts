@@ -104,7 +104,7 @@ describe("the preview tools", () => {
   it("say so when the session has no preview", async () => {
     const out = await previewSnapshotTool.execute({}, await context(undefined));
     expect(out.isError).toBe(true);
-    expect(textOf(out)).toMatch(/only in the dawg-code app/);
+    expect(textOf(out)).toMatch(/only in the Dawg Code app/);
   });
 
   it("send the action and mark the page's text as data", async () => {

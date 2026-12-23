@@ -52,7 +52,7 @@ async function stallingModel() {
 }
 
 describe("what stops, and when", () => {
-  it("is the runs, then the models, then dawg-code", async () => {
+  it("is the runs, then the models, then Dawg Code", async () => {
     const order: string[] = [];
     let stopped = () => {};
     const leaving = createLeaving({

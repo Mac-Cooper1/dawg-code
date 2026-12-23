@@ -205,7 +205,7 @@ export class PreviewRouter {
     if (channel === null) {
       return Promise.reject(
         new PreviewUnavailableError(
-          "No dawg-code window is showing this session now, so its preview cannot be reached.",
+          "No Dawg Code window is showing this session now, so its preview cannot be reached.",
         ),
       );
     }

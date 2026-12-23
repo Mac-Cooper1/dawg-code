@@ -1,8 +1,8 @@
-# dawg-code user guide
+# Dawg Code user guide
 
-dawg-code is a Mac app for working with a coding agent that runs on a model you choose: one it downloads and runs on your Mac, one already in Ollama or LM Studio, or one on another computer. The agent reads code, edits files and runs commands, and asks you first where it should. It also has [Dawgs](#dawgs): helpers that last, remember and work together, beside your coding sessions.
+Dawg Code is a Mac app for working with a coding agent that runs on a model you choose: one it downloads and runs on your Mac, one already in Ollama or LM Studio, or one on another computer. The agent reads code, edits files and runs commands, and asks you first where it should. It also has [Dawgs](#dawgs): helpers that last, remember and work together, beside your coding sessions.
 
-dawg-code is in early development and parts of this guide will change. It is compatible with Claude Code configuration files. It is an independent project, not affiliated with Anthropic.
+Dawg Code is in early development and parts of this guide will change. It is compatible with Claude Code configuration files. It is an independent project, not affiliated with Anthropic.
 
 Contents:
 
@@ -31,7 +31,7 @@ What you need:
 
 ### The welcome screen
 
-The first time dawg-code opens, it looks at your Mac and shows what it found: the chip, the memory, the free disk space where models are kept, and the macOS version.
+The first time Dawg Code opens, it looks at your Mac and shows what it found: the chip, the memory, the free disk space where models are kept, and the macOS version.
 
 Below that is the model it recommends for this Mac, with its download size, the memory it needs, its licence (with a link to read it) and its context window. **Download and start** downloads the model and starts it. On Macs with 48 GB or more it also gets a small helper model, about 1.2 GB, for session titles and web page summaries, so the main model stays on your conversation.
 
@@ -142,7 +142,7 @@ Text you send from the composer while a card is open answers that card: it denie
 
 ### Resuming after a relaunch
 
-You can quit even in the middle of a turn. When dawg-code opens again, every session comes back with its transcript, cards still waiting, your unsent draft and your queued messages. Queued messages come back held, so nothing is sent until you choose Send now. Images in unsent messages are not kept; the message says so.
+You can quit even in the middle of a turn. When Dawg Code opens again, every session comes back with its transcript, cards still waiting, your unsent draft and your queued messages. Queued messages come back held, so nothing is sent until you choose Send now. Images in unsent messages are not kept; the message says so.
 
 ### Session actions
 
@@ -193,7 +193,7 @@ The pane dock sits to the right of the transcript. ⌥⌘B shows or hides it, an
 
 ### The preview pane
 
-Preview (⌥⌘6) shows your project's dev server inside dawg-code. Only pages on this Mac open there: localhost, 127.0.0.1, [::1] and names ending in `.localhost`. A link or redirect anywhere else stops at "Not opened", and **Open in browser** opens it in your browser when you click it. The page has no access to dawg or your files, and every permission it asks for, such as the camera or notifications, is refused, as is any request for a client certificate. Pages can't show alert, confirm or prompt dialogs; the console notes each one.
+Preview (⌥⌘6) shows your project's dev server inside Dawg Code. Only pages on this Mac open there: localhost, 127.0.0.1, [::1] and names ending in `.localhost`. A link or redirect anywhere else stops at "Not opened", and **Open in browser** opens it in your browser when you click it. The page has no access to dawg or your files, and every permission it asks for, such as the camera or notifications, is refused, as is any request for a client certificate. Pages can't show alert, confirm or prompt dialogs; the console notes each one.
 
 - When a command you or the agent started begins serving on a local port, the pane offers its address. It never opens one by itself.
 - Type an address, or just a port such as `5173`, in the address bar. Back, forward, reload and the page's developer tools are there too.
@@ -303,9 +303,9 @@ A project's shared settings cannot loosen the sandbox, and hosts a project's fil
 
 A dawg is a helper that lasts. You give it a name, a role and a few instructions. It keeps its own notes about you and the work, has a folder of its own to work in, and picks up where you left off. One dawg can hand work to another, several can talk with you in one group chat, and a dawg can work while you do something else.
 
-Dawgs have their own side of the window. The switch at the top of the sidebar goes between **Code** (⌘1), your coding sessions, and **Dawgs** (⌘2). In this chapter the app is "dawg-code", and a dawg goes by its name.
+Dawgs have their own side of the window. The switch at the top of the sidebar goes between **Code** (⌘1), your coding sessions, and **Dawgs** (⌘2). In this chapter the app is "Dawg Code", and a dawg goes by its name.
 
-Every dawg uses the model you run in dawg-code, and your own work comes first on it: while you work in a session or a chat, dawgs working by themselves wait.
+Every dawg uses the model you run in Dawg Code, and your own work comes first on it: while you work in a session or a chat, dawgs working by themselves wait.
 
 ### Making a dawg
 
@@ -393,7 +393,7 @@ After three rounds, or eight turns, the group chat pauses and waits for you. **C
 
 Write in the message field of a coding session, then use the small arrow beside Send and choose a dawg. It gets those words as a message from you, and nothing else of the session. It works on them alone, and its report comes to its Activity. "Send to a dawg…" in the command palette does the same.
 
-A workflow can hand a step to a dawg too. Ask for it by handle: "run a workflow that has @scout check each link". dawg-code asks you before the first step for each dawg. **Allow this step** is for that step, and **Allow for this session** for the rest of them until the session closes.
+A workflow can hand a step to a dawg too. Ask for it by handle: "run a workflow that has @scout check each link". Dawg Code asks you before the first step for each dawg. **Allow this step** is for that step, and **Allow for this session** for the rest of them until the session closes.
 
 ### What a dawg may do
 
@@ -411,9 +411,9 @@ You give it more in About:
 | Limits                        | Work longer, or less, by itself                                                                                                                       |
 
 - Once a dawg can change a folder of yours, its commands ask you first, like a session's, unless its mode or your rules allow them.
-- dawg-code refuses some folders whatever you choose: a whole disk or home folder, `~/Library`, folders that keep keys such as `~/.ssh` and `~/.config`, and its own data folder.
+- Dawg Code refuses some folders whatever you choose: a whole disk or home folder, `~/Library`, folders that keep keys such as `~/.ssh` and `~/.config`, and its own data folder.
 - Taking something back stops what the dawg is running at once. A program that detached itself from its command may go on, with the folders it had and no network.
-- Code in a dawg's folder that would run by itself, such as hooks, waits for your approval, as a project's does. dawg-code asks when you open a chat with the dawg ("Approve the hooks in Rex’s folder?"), in the app or a terminal. Until you say yes it doesn't run, and a run's report lists it under "Held back for you".
+- Code in a dawg's folder that would run by itself, such as hooks, waits for your approval, as a project's does. Dawg Code asks when you open a chat with the dawg ("Approve the hooks in Rex’s folder?"), in the app or a terminal. Until you say yes it doesn't run, and a run's report lists it under "Held back for you".
 - Once you approve them, hooks that run a command do so in the dawg's sandbox, and hooks that ask the model or a subagent work too. Hooks in its folder that post to an address or call an MCP server never run, nor do MCP servers, saved workflows and previews there. The question says which those are. Your own hooks are not affected.
 
 **Its mode** is at the top of its page, and belongs to the dawg, not to one chat. The modes are those of a session, without Bypass:
@@ -434,7 +434,7 @@ A dawg that writes code works on its own copy of a repository, on branches, and 
 
 Each copy has a card with its branches and the changes on each. When you like one:
 
-1. Read its changes. Kinds of file that dawg-code knows can run code when you open or build the branch are marked. If none is marked, the branch can still hold code that runs.
+1. Read its changes. Kinds of file that Dawg Code knows can run code when you open or build the branch are marked. If none is marked, the branch can still hold code that runs.
 2. Choose **Bring the branch into my repository**.
 3. It arrives as `dawg/<handle>/<branch>`, for example `dawg/moose/fix-dates`, beside your branches. Nothing switches, and your files stay as they are. Merge it as you would any branch.
 
@@ -442,7 +442,7 @@ Good to know:
 
 - Files that tools run or obey by themselves, such as `.mcp.json`, `.claude/settings.json` and `.vscode/`, are left out of the copy's folder. The card lists them, and they stay on every branch.
 - Work the dawg hasn't committed stays in its copy. Ask it to commit.
-- Don't run git in the copy's folder yourself, or open it in an editor or a terminal. Git there would run what the dawg wrote in its settings, as you. dawg-code opens no coding session there.
+- Don't run git in the copy's folder yourself, or open it in an editor or a terminal. Git there would run what the dawg wrote in its settings, as you. Dawg Code opens no coding session there.
 - If you let a dawg change the repository itself, no copy of it can be made and no branch brought in. Take **Can change** back in About first.
 
 ### Runs and reports
@@ -470,7 +470,7 @@ When the window isn't in front, a notification says that a dawg finished, failed
 - **At a day's limit** its messages wait until tomorrow.
 - **No room in its folder:** its runs wait until there is, and you can still chat with it. Workspace shows how full it is. Delete files there, or raise the limit.
 
-**Pause** stops one dawg from starting anything by itself. **Pause all** holds back every dawg. Messages that had not started wait. A run at work stops where it is and is over: its message is not run again, so send it again if you still want it. You can still chat. **Pause all** is in four places: on the **All dawgs** page, at the top of Settings → Dawgs, in the command palette as "Pause all dawgs", and in the menu bar item, which is there while a run works, and always with **Keep dawgs working after dawg-code quits** on.
+**Pause** stops one dawg from starting anything by itself. **Pause all** holds back every dawg. Messages that had not started wait. A run at work stops where it is and is over: its message is not run again, so send it again if you still want it. You can still chat. **Pause all** is in four places: on the **All dawgs** page, at the top of Settings → Dawgs, in the command palette as "Pause all dawgs", and in the menu bar item, which is there while a run works, and always with **Keep dawgs working after Dawg Code quits** on.
 
 ### Jobs
 
@@ -484,7 +484,7 @@ A job can also start by itself, when something happens:
 
 - **In a folder:** a file is added, changed or removed. It can be the dawg's own folder or one you let it read.
 - **From a command:** a command it keeps running prints a line, such as `tail -F build.log | grep --line-buffered FAIL`.
-- **On a pull request:** its checks finish or change. The dawg needs a copy of the repository, and a remote on GitHub or GitLab. dawg-code asks there every few minutes, signed in as you.
+- **On a pull request:** its checks finish or change. The dawg needs a copy of the repository, and a remote on GitHub or GitLab. Dawg Code asks there every few minutes, signed in as you.
 
 The card shows exactly what is watched, and the report shows what started it. If a watched command calls a script in the dawg's own folder, the dawg can change that script later. The card says so. Things that happen close together make one run.
 
@@ -494,7 +494,7 @@ A job works in the mode its dawg had when you approved it, or in the dawg's mode
 
 What can go wrong:
 
-- **The Mac was asleep or on battery, or dawg-code closed, when it was due.** It runs once when it can, if that is within 7 days, however many times it missed. What changes in a folder while dawg-code is closed is not seen.
+- **The Mac was asleep or on battery, or Dawg Code closed, when it was due.** It runs once when it can, if that is within 7 days, however many times it missed. What changes in a folder while Dawg Code is closed is not seen.
 - **"gh is not signed in to github.com."** The checks of a pull request are read with the GitHub command-line tool. Run `gh auth login` in a terminal. For GitLab it is `glab auth login`.
 - **"The command keeps ending."** A watched command is started again each time it ends, after a longer wait each time. Jobs shows what it last said. Ask the dawg to fix it.
 - **Watching says "Not now".** The line below says why, for example a folder you took back.
@@ -502,18 +502,18 @@ What can go wrong:
 
 ### With no window open
 
-Close the window and dawgs go on working: jobs run, and notifications come. If you quit, nothing runs until you open dawg-code again, unless you say otherwise. Quitting asks first when a run is at work, a message waits or a job is set, and says what would stop.
+Close the window and dawgs go on working: jobs run, and notifications come. If you quit, nothing runs until you open Dawg Code again, unless you say otherwise. Quitting asks first when a run is at work, a message waits or a job is set, and says what would stop.
 
 Settings → Dawgs → **Working while you are away** has four switches:
 
 | Switch                                   | At first | What it does                                                                                                 |
 | ---------------------------------------- | -------- | ------------------------------------------------------------------------------------------------------------ |
-| Keep dawgs working after dawg-code quits | Off      | Quit closes the windows and leaves dawg-code in the menu bar, with no Dock icon                              |
-| Open dawg-code when you log in           | Off      | It opens hidden, in the menu bar                                                                             |
+| Keep dawgs working after Dawg Code quits | Off      | Quit closes the windows and leaves Dawg Code in the menu bar, with no Dock icon                              |
+| Open Dawg Code when you log in           | Off      | It opens hidden, in the menu bar                                                                             |
 | Keep the Mac awake while a run works     | Off      | Stops the Mac from falling asleep by itself. The screen still turns off, and closing the lid still sleeps it |
 | Pause on battery                         | On       | Nothing starts by itself until you plug in. A run at work goes on                                            |
 
-dawg-code offers the first two when you approve your first job. The menu bar item lists who is working and who needs you, with **Pause all dawgs**, **Open dawg-code** and **Quit completely**. Choose **Quit completely** to stop everything. A run at work then stops where it is, and is not started again: its report says so. Messages that had not started wait for next time.
+Dawg Code offers the first two when you approve your first job. The menu bar item lists who is working and who needs you, with **Pause all dawgs**, **Open Dawg Code** and **Quit completely**. Choose **Quit completely** to stop everything. A run at work then stops where it is, and is not started again: its report says so. Messages that had not started wait for next time.
 
 Nothing runs while the Mac sleeps.
 
@@ -533,8 +533,8 @@ dawg dawgs grant scout --host example.com
 dawg dawgs host                          # run the dawgs' work from here, with no app open
 ```
 
-- `send` leaves a message, and dawg-code works on it while it is open. With `--wait` the command prints the report when the run ends. If nothing is running the dawgs' work, the dawg works in your terminal, and anything that needs your yes is refused and listed. The exit code says how it ended: 0 finished, 1 failed or never ran, 3 at a limit, 4 finished with something left for you.
-- `host` is for a Mac with no dawg-code open. Only one process does the dawgs' work at a time, so it refuses while the app does it.
+- `send` leaves a message, and Dawg Code works on it while it is open. With `--wait` the command prints the report when the run ends. If nothing is running the dawgs' work, the dawg works in your terminal, and anything that needs your yes is refused and listed. The exit code says how it ended: 0 finished, 1 failed or never ran, 3 at a limit, 4 finished with something left for you.
+- `host` is for a Mac with no Dawg Code open. Only one process does the dawgs' work at a time, so it refuses while the app does it.
 - What only you can approve, such as a new dawg or a job, is answered at a terminal or in the app, never from a pipe.
 
 [packages/cli/README.md](../packages/cli/README.md) has every command and option.
@@ -568,7 +568,7 @@ Everything a dawg has is in one folder, `~/.dawg/dawgs/<id>/`: its notes in `mem
 
 ## An existing Claude Code setup
 
-dawg-code reads Claude Code's configuration files, so a project and a home folder already set up for Claude Code work without conversion. What it reads:
+Dawg Code reads Claude Code's configuration files, so a project and a home folder already set up for Claude Code work without conversion. What it reads:
 
 - **Instructions:** `CLAUDE.md`, `CLAUDE.local.md` and `.claude/rules/` from your home folder down to the project, with `@` imports. `AGENTS.md` is read when there is no `CLAUDE.md`.
 - **Settings:** permissions, environment variables, extra directories, the sandbox, hooks and the MCP settings, from Claude Code's settings files at each scope.
@@ -658,4 +658,4 @@ Save… writes a zip where you choose. dawg uploads nothing; attach the zip to a
 | A project's settings                     | `.dawg/settings.json` (shared), `.dawg/settings.local.json` (yours) |
 | Worktrees                                | `.dawg/worktrees/` in the project                                   |
 
-Setting `DAWG_HOME` moves what dawg-code keeps for itself: sessions, dawgs, logs, approvals, keys and the app's own settings. The files you write yourself (permission rules and other settings, keyboard shortcuts, MCP servers, skills and agents) are read from `~/.dawg` in your home folder all the same.
+Setting `DAWG_HOME` moves what Dawg Code keeps for itself: sessions, dawgs, logs, approvals, keys and the app's own settings. The files you write yourself (permission rules and other settings, keyboard shortcuts, MCP servers, skills and agents) are read from `~/.dawg` in your home folder all the same.

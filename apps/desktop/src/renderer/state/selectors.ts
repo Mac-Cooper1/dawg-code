@@ -201,7 +201,7 @@ function readyDetail(sessions: AppStore["sessions"], pending: AppStore["pending"
 
 const EMPTY_TITLE: TitleBarView = {
   sessionId: null,
-  title: "dawg-code",
+  title: "Dawg Code",
   projectName: null,
   worktreeLabel: null,
   worktreeTitle: null,

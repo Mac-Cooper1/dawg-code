@@ -248,7 +248,7 @@ const ROSTER: Record<RosterEventName, RosterScenario[]> = {
           unreadable: {
             id: "d-rex00000",
             problem: "newer",
-            message: "Rex was made by a newer dawg-code. Update dawg-code to use it.",
+            message: "Rex was made by a newer Dawg Code. Update Dawg Code to use it.",
             name: "Rex",
             handle: "rex",
           },

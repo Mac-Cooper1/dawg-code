@@ -156,7 +156,7 @@ describe.skipIf(!sandboxRuns)("in the dawg's sandbox", () => {
     }
   });
 
-  it("stops when it, its dawg or every dawg is paused, and when dawg-code closes; starts again after", async () => {
+  it("stops when it, its dawg or every dawg is paused, and when Dawg Code closes; starts again after", async () => {
     h = await startRuns();
     const rex = await h.make();
     const home = await homeOf(h, rex);
@@ -310,7 +310,7 @@ describe.skipIf(!sandboxRuns)("in the dawg's sandbox", () => {
     await gone(pids.at(-1) as number);
   }, 60_000);
 
-  it("leaves none behind when it is paused, all are, its grant goes, it is deleted, or dawg-code quits", async () => {
+  it("leaves none behind when it is paused, all are, its grant goes, it is deleted, or Dawg Code quits", async () => {
     h = await startRuns();
     const rex = await h.make();
     const home = await homeOf(h, rex);
@@ -379,7 +379,7 @@ describe.skipIf(!sandboxRuns)("in the dawg's sandbox", () => {
       ).commands ?? []
     ).map(({ mark }) => mark);
 
-  it("what a dawg-code that was killed left running is stopped by the next, paused or not", async () => {
+  it("what a Dawg Code that was killed left running is stopped by the next, paused or not", async () => {
     const { rex, home, made, pids, next } = await killed();
     const [mark] = await marksNow();
     await next.runner.triggers.update(rex, made.id, { paused: true });

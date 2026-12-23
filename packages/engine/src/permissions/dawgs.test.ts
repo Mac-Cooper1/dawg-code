@@ -177,7 +177,7 @@ describe("a dawg's record", () => {
         { cwd: PROJECT },
       ),
     ).toBe(
-      "data/dawgs/d-7k2m9x4q/dawg.json is where dawg-code keeps your dawgs, which always needs approval to change",
+      "data/dawgs/d-7k2m9x4q/dawg.json is where Dawg Code keeps your dawgs, which always needs approval to change",
     );
   });
 });

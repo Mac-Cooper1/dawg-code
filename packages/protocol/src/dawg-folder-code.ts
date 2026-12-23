@@ -63,8 +63,8 @@ export const DAWG_FOLDER_CODE = {
   nowApproved: (folder: string) => `Approved. The code in ${folder} may run from now on.`,
   none: (folder: string) => `Nothing in ${folder} needs your consent.`,
   waits: (code: string, folder: string) =>
-    `The ${code} in ${folder} run in the same sandbox as its commands. dawg-code keeps them off until you approve them. Approving covers exactly what is listed; if any of it changes, dawg-code asks again.`,
-  mayRun: (code: string) => `These ${code} may run. dawg-code asks again if any of them changes.`,
+    `The ${code} in ${folder} run in the same sandbox as its commands. Dawg Code keeps them off until you approve them. Approving covers exactly what is listed; if any of it changes, Dawg Code asks again.`,
+  mayRun: (code: string) => `These ${code} may run. Dawg Code asks again if any of them changes.`,
   /** Under one it never uses, in place of what it would do. */
   never: "A dawg never uses this from its own folder, so approving it changes nothing.",
   allNever: (folder: string) =>
@@ -87,13 +87,13 @@ export const DAWG_FOLDER_CODE = {
   hooksWait: (folder: string) =>
     `Hooks from ${folder} are waiting for your approval, so they did not run.`,
   // In a terminal. -------------------------------------------------------------------------------
-  stayOff: "They stay off for this run; dawg-code asks again next time.",
-  approved: "Approved. dawg-code asks again if they change.",
+  stayOff: "They stay off for this run; Dawg Code asks again next time.",
+  approved: "Approved. Dawg Code asks again if they change.",
   approvedByFlag: (count: number, folder: string, names: string) =>
     `Approved ${count} ${count === 1 ? "item" : "items"} of code in ${folder} (--approve-project-code): ${names}`,
   /** Where a yes is given, after what did not run. */
   where: (name: string, handle: string) =>
-    `dawg-code asks when you open a chat with ${name}, in the app or with dawg dawgs chat ${handle} at a terminal.`,
+    `Dawg Code asks when you open a chat with ${name}, in the app or with dawg dawgs chat ${handle} at a terminal.`,
 } as const;
 
 /** The words over a list of such code. `waiting`: it has no yes yet. */

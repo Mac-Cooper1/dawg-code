@@ -112,7 +112,7 @@ describe("what is chosen", () => {
 
   it("is nothing of a live process, nor a helper that is not wholly as written", async () => {
     await noteIn(await folderNamed("dawg-sandbox-abc123"));
-    const alive = { pid: NOBODY, parent: 700, command: "dawg-code" };
+    const alive = { pid: NOBODY, parent: 700, command: "Dawg Code" };
     expect(await findLeftBehind([root], listing({}, alive))).toEqual([]);
     for (const other of [
       { parent: 812 },
@@ -193,7 +193,7 @@ describe("a start", () => {
   });
 });
 
-describe("with many folders of an older dawg-code's, which have no note", () => {
+describe("with many folders of an older Dawg Code's, which have no note", () => {
   it("still finds each that has one", async () => {
     for (let i = 0; i < 300; i += 1) {
       await folderNamed(`dawg-sandbox-a${String(i).padStart(5, "0")}`);
@@ -208,7 +208,7 @@ describe("with many folders of an older dawg-code's, which have no note", () => 
   });
 });
 
-describe.skipIf(!onMac)("a command that outlived a killed dawg-code, on a Mac", () => {
+describe.skipIf(!onMac)("a command that outlived a killed Dawg Code, on a Mac", () => {
   it("cannot lead the removal outside its folder, which a later start finishes", {
     timeout: 90_000,
   }, async () => {

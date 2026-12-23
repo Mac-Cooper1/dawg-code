@@ -366,7 +366,7 @@ test("a draft and a queued message survive a quit, the message held until Send n
   await row("stream").click();
   await expect(composer()).toHaveValue("a draft to keep");
   const kept = waiting().getByRole("listitem").filter({ hasText: "queued before quitting" });
-  await expect(kept).toContainText("Held: queued before quitting · not sent before dawg-code quit");
+  await expect(kept).toContainText("Held: queued before quitting · not sent before Dawg Code quit");
   await expect(kept.getByRole("button", { name: "Remove" })).toBeVisible();
   // Nothing is sent after a relaunch without the person asking.
   await page.waitForTimeout(1500);

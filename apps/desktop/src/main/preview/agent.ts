@@ -97,7 +97,7 @@ export function createPreviewAgent(options: PreviewAgentOptions): PreviewAgent {
             if (!started.ok) {
               const why =
                 started.reason === "needs-approval"
-                  ? `"${action.server}" runs the project's code, so it starts only once the person approves the project's code in dawg-code (the Preview pane's "Review the project's code"). Ask them to, then try again.`
+                  ? `"${action.server}" runs the project's code, so it starts only once the person approves the project's code in Dawg Code (the Preview pane's "Review the project's code"). Ask them to, then try again.`
                   : started.reason === "port-busy"
                     ? `${started.message} Something else answers there: open it with PreviewNavigate, or ask the person to start "${action.server}" on another port from the Preview pane.`
                     : started.message;

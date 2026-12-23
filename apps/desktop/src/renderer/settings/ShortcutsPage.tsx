@@ -663,7 +663,7 @@ export function ShortcutsPage(props: ShortcutsPageProps = {}) {
     <>
       <h1 className={styles.h1}>Shortcuts</h1>
       <p className={styles.lead}>
-        Every keyboard shortcut in dawg-code. <Kbd>{formatShortcut(SHORTCUTS.palette, os)}</Kbd>{" "}
+        Every keyboard shortcut in Dawg Code. <Kbd>{formatShortcut(SHORTCUTS.palette, os)}</Kbd>{" "}
         lists every action, with or without one.
         {canEdit &&
           " Change one from the menu beside it; changes are saved in ~/.dawg/keybindings.json."}

@@ -104,7 +104,9 @@ import { createWorkspaceService } from "./workspace/service.ts";
 import { createWorkspaceStore } from "./workspace/store.ts";
 import { createWorktreeService } from "./workspace/worktrees.ts";
 
-const APP_NAME = "dawg-code";
+const APP_NAME = "Dawg Code";
+/** Chromium's profile folder in Application Support. Not the app's name, so a rename keeps it. */
+const PROFILE_NAME = "dawg-code";
 const launchedAt = Date.now();
 
 function log(message: string): void {
@@ -345,7 +347,10 @@ app.setName(APP_NAME);
 // and under $DAWG_HOME when it is set so tests and experiments leave the real profile alone.
 if (process.env.DAWG_HOME) app.setPath("userData", path.join(dataRoot, "electron"));
 else
-  app.setPath("userData", path.join(app.getPath("appData"), isDev ? `${APP_NAME}-dev` : APP_NAME));
+  app.setPath(
+    "userData",
+    path.join(app.getPath("appData"), isDev ? `${PROFILE_NAME}-dev` : PROFILE_NAME),
+  );
 
 let mainWindow: BrowserWindow | null = null;
 let supervisor: EngineSupervisor<MessagePortMain> | null = null;
@@ -1108,7 +1113,7 @@ app.on("window-all-closed", () => {
 app.enableSandbox();
 
 if (!app.requestSingleInstanceLock()) {
-  log("Another dawg-code is already running; focusing it instead.");
+  log("Another Dawg Code is already running; focusing it instead.");
   app.quit();
 } else {
   // Phase 6, milestone 16: from the menu bar, with no window, one is opened.

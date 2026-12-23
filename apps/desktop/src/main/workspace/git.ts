@@ -151,7 +151,7 @@ function notDownloaded(args: readonly string[], stderr: string): string | null {
   if (!/lazy fetching disabled|from promisor remote/.test(stderr)) return null;
   const from = args.find((arg) => /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(arg));
   const command = args[0] === "cat-file" ? "git cat-file -e" : "git diff --stat";
-  return `This repository is a partial clone, and older contents needed here are not downloaded yet. dawg-code downloads nothing by itself. Run ${command}${from === undefined ? "" : ` ${from}`} in a terminal to have git fetch them, then try again.`;
+  return `This repository is a partial clone, and older contents needed here are not downloaded yet. Dawg Code downloads nothing by itself. Run ${command}${from === undefined ? "" : ` ${from}`} in a terminal to have git fetch them, then try again.`;
 }
 
 /** Stdout as text, with the trailing newline removed. */

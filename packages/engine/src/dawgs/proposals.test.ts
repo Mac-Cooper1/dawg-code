@@ -459,7 +459,7 @@ describe("a folder a proposal asks for (review)", () => {
     );
     const problems = request.dawg?.problems ?? {};
     expect(problems["grants.0"]).toBe(
-      "This is in dawg-code's data folder, which no dawg is ever granted.",
+      "This is in Dawg Code's data folder, which no dawg is ever granted.",
     );
     expect(problems["grants.1"]).toBe(
       `This path leads to ${await realpath(docs)} through a link. Only a folder asked for by its own path is granted.`,

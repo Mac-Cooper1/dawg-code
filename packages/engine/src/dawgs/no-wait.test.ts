@@ -268,7 +268,7 @@ describe("the wake", () => {
     expect(said).toEqual(["PERSON-SAID: have Scout look."]);
   });
 
-  it("never counts as the person's words for a hook: its prompt is dawg-code's, and says so", async () => {
+  it("never counts as the person's words for a hook: its prompt is Dawg Code's, and says so", async () => {
     // The program's own UserPromptSubmit hook on a loopback server, which runs where no sandbox
     // does: it hears every prompt of every session.
     const heard: Record<string, unknown>[] = [];

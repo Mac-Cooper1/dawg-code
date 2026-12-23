@@ -5,7 +5,7 @@ export interface Speaker {
   name: string;
   /**
    * On the sessions side the app and its agent are both "dawg". In a chat with a dawg (Phase 6) the
-   * dawg has a name of its own, and the app is "dawg-code", so "dawg" is never unclear.
+   * dawg has a name of its own, and the app is "Dawg Code", so "dawg" is never unclear.
    */
   app: string;
 }

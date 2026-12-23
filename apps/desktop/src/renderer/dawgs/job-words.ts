@@ -12,7 +12,7 @@ export const JOB_WORDS = {
   jobs: "Jobs",
   heading: (name: string) => `${name}’s jobs`,
   lead: (name: string) =>
-    `Each one runs on its schedule, or when what it waits for happens, while dawg-code is open, even with no window. To make one, ask ${name} in a chat: you approve each job, and see all it will do.`,
+    `Each one runs on its schedule, or when what it waits for happens, while Dawg Code is open, even with no window. To make one, ask ${name} in a chat: you approve each job, and see all it will do.`,
   none: (name: string) =>
     `No jobs yet. Ask ${name} in a chat for something it should do on a schedule, or when something happens.`,
   reading: "Reading its jobs…",
@@ -44,7 +44,7 @@ export const JOB_WORDS = {
   openReport: "Open the report",
   openRun: "Open the run",
   caughtUp: (missed: number, at: string) =>
-    `It was due ${missed} times while dawg-code was closed, the Mac asleep or on battery, or the dawgs paused; it ran once, ${at}.`,
+    `It was due ${missed} times while Dawg Code was closed, the Mac asleep or on battery, or the dawgs paused; it ran once, ${at}.`,
   approved: (day: string, chat: string) => `You approved it ${day}, ${chat}.`,
   approvedNoChat: (day: string) => `You approved it ${day}.`,
   inMainChat: "in the main chat",
@@ -62,7 +62,7 @@ export const JOB_WORDS = {
   noEventYet: "Not yet",
   /** A run of it waits at one of its dawg's limits, in the engine's words. */
   held: (why: string) => `${why}. What happens meanwhile is gathered for the run after.`,
-  notSeenClosed: "What changes while dawg-code is closed is not seen.",
+  notSeenClosed: "What changes while Dawg Code is closed is not seen.",
   changeEvent: (name: string) => `To change what starts it, ask ${name} in a chat.`,
   showCommand: "Show the whole command",
   pullRequest: (number: number) => `Pull request ${number}`,

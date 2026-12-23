@@ -29,16 +29,16 @@ function folderProblem(folder: string): string | null {
     return "That is a whole home folder, or holds one. Grant a folder inside it.";
   }
   if (parts[0] === "Users" && parts[2] === "Library") {
-    return "~/Library keeps the settings and data of every app, so dawg-code never grants it or a folder in it.";
+    return "~/Library keeps the settings and data of every app, so Dawg Code never grants it or a folder in it.";
   }
   if (
     parts[0] === "Users" &&
     [".ssh", ".aws", ".gnupg", ".config", ".docker"].includes(parts[2] ?? "")
   ) {
-    return `~/${parts[2]} keeps credentials, so dawg-code never grants it, a folder in it, or one that holds it.`;
+    return `~/${parts[2]} keeps credentials, so Dawg Code never grants it, a folder in it, or one that holds it.`;
   }
   if (parts[0] === "Users" && parts[2] === ".dawg") {
-    return "That is dawg-code's data folder, a folder in it, or one that holds it: the dawgs and their chats are kept there.";
+    return "That is Dawg Code's data folder, a folder in it, or one that holds it: the dawgs and their chats are kept there.";
   }
   return null;
 }

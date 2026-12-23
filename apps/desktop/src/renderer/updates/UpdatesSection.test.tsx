@@ -115,7 +115,7 @@ describe("the status line", () => {
       "Version 1.2.0. Downloading version 1.3.0 in the background.",
     );
     expect(line({ status: "ready", availableVersion: "1.3.0" })).toBe(
-      "Version 1.3.0 is ready. It installs when you quit dawg-code, or now with Restart to update.",
+      "Version 1.3.0 is ready. It installs when you quit Dawg Code, or now with Restart to update.",
     );
     expect(line({ status: "failed", error: "Could not reach the update server." })).toBe(
       "Version 1.2.0. The last check did not finish: Could not reach the update server.",

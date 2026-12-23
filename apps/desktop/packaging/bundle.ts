@@ -1,9 +1,9 @@
 /**
- * What a packaged dawg-code.app holds besides Electron, and the checks that it is all there and
+ * What a packaged Dawg Code.app holds besides Electron, and the checks that it is all there and
  * built for the right Mac. electron-builder.config.ts runs `checkBundle` after packing (a build
  * that fails it fails), and e2e/packaged.spec.ts runs the bundled programs it lists.
  *
- * Inside `dawg-code.app/Contents/Resources`:
+ * Inside `Dawg Code.app/Contents/Resources`:
  *
  *   app.asar                          out/ (main, preload, engine host, watchdog, workflow
  *                                     worker, renderer),

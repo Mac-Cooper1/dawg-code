@@ -240,7 +240,7 @@ export function WebPage(props: WebPageProps) {
         </h2>
         <p className={styles.text}>
           WebSearch gives the model the titles, links and short excerpts of matching pages, and the
-          model reads them with WebFetch. dawg-code has no search service of its own: choose one
+          model reads them with WebFetch. Dawg Code has no search service of its own: choose one
           below, with your own key. Sessions you open after a change use it.
         </p>
         {loadError !== null ? (

@@ -212,7 +212,7 @@ describe("what an export holds", () => {
       "Apple M4 Max · Apple silicon · 64 GB of memory · 1210 GB free · macOS 26.1",
     ]);
     expect(lines.versions).toEqual([
-      "dawg-code 0.5.0 for arm64",
+      "Dawg Code 0.5.0 for arm64",
       "Electron 45.4.1 · Chromium 146.0.7680.65 · Node 24.11.0",
       "Engine protocol 3",
       "Model runtime: llama.cpp version: 7212 (2a9f4b1), built with Apple clang",
@@ -457,10 +457,10 @@ describe("what an export holds", () => {
     );
     expect(lines.hardware).toEqual([
       "This Mac's hardware could not be read",
-      "This copy of dawg-code is the Intel one, running through Rosetta",
+      "This copy of Dawg Code is the Intel one, running through Rosetta",
     ]);
     expect(lines.runtime).toEqual(["The model settings could not be read"]);
-    expect(lines.versions?.[0]).toBe("dawg-code 0.5.0 (run from a checkout) for x64");
+    expect(lines.versions?.[0]).toBe("Dawg Code 0.5.0 (run from a checkout) for x64");
     expect(lines.versions?.[3]).toBe("Model runtime: none for this Mac");
     expect(lines.compat?.[0]).toBe("Your setup: could not be read: settings.json is not JSON");
     expect(JSON.parse(await entry(plan, "versions.json")).runsThroughRosetta).toBe(true);

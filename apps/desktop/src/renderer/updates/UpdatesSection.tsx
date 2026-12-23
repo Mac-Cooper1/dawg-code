@@ -32,7 +32,7 @@ export const UNSUPPORTED_NOTES: Record<UpdateUnsupported, string> = {
     "Updates need a signed build. This copy is not signed with a Developer ID, so macOS could not confirm that an update comes from the same developer, and it never checks. The signed app from GitHub Releases keeps itself up to date.",
   test: "This copy was started by a test, so it never checks for updates.",
   "not-in-applications":
-    "Move dawg-code to your Applications folder to get updates: from anywhere else it cannot replace itself, so it never checks.",
+    "Move Dawg Code to your Applications folder to get updates: from anywhere else it cannot replace itself, so it never checks.",
   platform: "Updates are for the macOS app only.",
 };
 
@@ -59,7 +59,7 @@ export function updateStatusLine(state: UpdateState, now = new Date()): string {
     case "downloading":
       return `${version}. Downloading version ${state.availableVersion ?? ""} in the background.`;
     case "ready":
-      return `Version ${state.availableVersion ?? ""} is ready. It installs when you quit dawg-code, or now with Restart to update.`;
+      return `Version ${state.availableVersion ?? ""} is ready. It installs when you quit Dawg Code, or now with Restart to update.`;
     case "failed":
       return `${version}. The last check did not finish: ${state.error ?? "something went wrong."}`;
   }
@@ -135,7 +135,7 @@ export function UpdatesSection(props: UpdatesSectionProps) {
         )
       )}
       <p className={styles.note}>
-        Updates download in the background from GitHub Releases and install when dawg-code quits;
+        Updates download in the background from GitHub Releases and install when Dawg Code quits;
         nothing restarts while you work. Checking sends nothing that identifies you or this Mac:
         only the channel and the kind of processor, in the address it asks for.
       </p>

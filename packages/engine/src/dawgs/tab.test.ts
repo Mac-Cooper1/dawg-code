@@ -68,7 +68,7 @@ describe("the roster's order", () => {
     );
   });
 
-  it("keeps what a newer dawg-code added beside it", async () => {
+  it("keeps what a newer Dawg Code added beside it", async () => {
     await mkdir(store.dir);
     await writeFile(settingsFile(), JSON.stringify({ v: 1, order: [], pausedAll: true }));
     await store.setSettings({ order: ids });
@@ -305,7 +305,7 @@ describe("the Trash", () => {
     const refusal = await inApp.delete(record.id).catch((error: unknown) => error);
     expect(refusal).toMatchObject({
       message:
-        "dawg-code could not tell whether the Trash took Rex: its folder is still in its place. Look in the Trash, then try again.",
+        "Dawg Code could not tell whether the Trash took Rex: its folder is still in its place. Look in the Trash, then try again.",
     });
     // Not offered for good: it may yet arrive in the Trash.
     expect(dawgNotTrashed((refusal as RuntimeError).data)).toBe(false);

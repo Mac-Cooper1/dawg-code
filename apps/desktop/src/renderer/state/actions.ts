@@ -123,7 +123,7 @@ export interface Runtime {
 const MAX_NOTICES = 4;
 /** Phase 6, milestone 14 (review): what Stop says when the engine stopped nothing. */
 export const NOTHING_STOPPED =
-  "Nothing was stopped: it had ended already, or another dawg-code is running it.";
+  "Nothing was stopped: it had ended already, or another Dawg Code is running it.";
 
 /** Replay page size for a subagent's transcript. */
 const CHILD_PAGE = 2000;
@@ -1598,7 +1598,7 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
     }),
     start() {
       started ??= startUp().catch((error: unknown) => {
-        notice(`dawg-code could not start: ${errorText(error)}.`);
+        notice(`Dawg Code could not start: ${errorText(error)}.`);
       });
       return started;
     },

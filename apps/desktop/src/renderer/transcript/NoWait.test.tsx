@@ -107,7 +107,7 @@ function show(
     ...(more.openDawg === undefined ? {} : { onOpenDawg: more.openDawg }),
   });
   renderWithStore(
-    <SpeakerContext.Provider value={{ name: "Rex", app: "dawg-code" }}>
+    <SpeakerContext.Provider value={{ name: "Rex", app: "Dawg Code" }}>
       <Transcript {...props} />
     </SpeakerContext.Provider>,
     { theme, store },

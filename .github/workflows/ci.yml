@@ -123,7 +123,7 @@ jobs:
       - name: Test the packaged app
         working-directory: apps/desktop
         env:
-          DAWG_PACKAGED_APP: ${{ github.workspace }}/apps/desktop/dist/${{ matrix.arch == 'arm64' && 'mac-arm64' || 'mac' }}/dawg-code.app
+          DAWG_PACKAGED_APP: ${{ github.workspace }}/apps/desktop/dist/${{ matrix.arch == 'arm64' && 'mac-arm64' || 'mac' }}/Dawg Code.app
         run: pnpm exec playwright test e2e/packaged.spec.ts
       - uses: actions/upload-artifact@v7
         with:

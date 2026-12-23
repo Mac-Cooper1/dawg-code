@@ -218,7 +218,7 @@ describe.each([
 
   // With the sandbox only where it runs, which CI's Linux runner does not.
   it.skipIf(sandbox && !sandboxRuns)(
-    "a job's run in a home that is a repository stops on no card, and dawg-code runs no git there",
+    "a job's run in a home that is a repository stops on no card, and Dawg Code runs no git there",
     async () => {
       // Where the sandbox cannot run, a command asks first, and is given up on soon: nobody is there.
       h = await startRuns({ sandbox, share: true, ...(sandbox ? {} : { waitMs: 1_500 }) });

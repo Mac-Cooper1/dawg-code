@@ -194,7 +194,7 @@ describe("a card only the person answers (milestone 15, review)", () => {
       await tick();
       expect(t.asked).toEqual([]);
       const where =
-        "Only the person can answer this, in the dawg-code app or with `dawg dawgs chat` at a terminal.";
+        "Only the person can answer this, in the Dawg Code app or with `dawg dawgs chat` at a terminal.";
       expect(t.calls.filter((c) => c.method === "permission.respond").map((c) => c.params)).toEqual(
         [
           {

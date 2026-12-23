@@ -57,7 +57,7 @@ export interface MenuOptions {
   hasWindow: boolean;
   onAction(actionId: string): void;
   onRestartEngineHost(): void;
-  /** dawg-code → "Third-party notices" (notices.ts). */
+  /** Dawg Code → "Third-party notices" (notices.ts). */
   onShowThirdPartyNotices(): void;
 }
 

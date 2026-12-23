@@ -32,7 +32,7 @@ const NOTHING = { ...ASK, working: [], waiting: [], messages: 0 };
 describe("the Quit question's words", () => {
   it("name what stops, as the design words it", () => {
     expect(AWAY_WORDS.quitText(ASK)).toBe(
-      "Rex is working on a run. If you quit, it stops where it is, and no message waiting in an inbox runs until you open dawg-code again: three messages wait, for Scout and Moose.",
+      "Rex is working on a run. If you quit, it stops where it is, and no message waiting in an inbox runs until you open Dawg Code again: three messages wait, for Scout and Moose.",
     );
     expect(AWAY_WORDS.quitText({ ...ASK, completely: true, waiting: [], messages: 0 })).toBe(
       "Rex is working on a run. It stops where it is.",
@@ -41,41 +41,41 @@ describe("the Quit question's words", () => {
       AWAY_WORDS.quitText({ ...ASK, working: ["Rex", "Biscuit"], waiting: [], messages: 0 }),
     ).toBe("Rex and Biscuit are working on runs. If you quit, they stop where they are.");
     expect(AWAY_WORDS.quitText({ ...ASK, working: [], waiting: ["Scout"], messages: 1 })).toBe(
-      "No message waiting in an inbox runs until you open dawg-code again: one message waits, for Scout.",
+      "No message waiting in an inbox runs until you open Dawg Code again: one message waits, for Scout.",
     );
   });
 
   it("count the jobs set, and say for whom, as the design words it (milestone 15)", () => {
     const set = { scheduled: ["Rex", "Moose"], jobs: 3 };
     expect(AWAY_WORDS.quitText({ ...NOTHING, ...set })).toBe(
-      "No job runs until you open dawg-code again: three are set, for Rex and Moose.",
+      "No job runs until you open Dawg Code again: three are set, for Rex and Moose.",
     );
     expect(AWAY_WORDS.quitText({ ...NOTHING, ...set, working: ["Rex"] })).toBe(
-      "Rex is working on a run. If you quit, it stops where it is, and no job runs until you open dawg-code again: three are set, for Rex and Moose.",
+      "Rex is working on a run. If you quit, it stops where it is, and no job runs until you open Dawg Code again: three are set, for Rex and Moose.",
     );
     expect(AWAY_WORDS.quitText({ ...NOTHING, ...set, working: ["Rex"], completely: true })).toBe(
-      "Rex is working on a run. It stops where it is, and no job runs until you open dawg-code again: three are set, for Rex and Moose.",
+      "Rex is working on a run. It stops where it is, and no job runs until you open Dawg Code again: three are set, for Rex and Moose.",
     );
     expect(AWAY_WORDS.quitText({ ...NOTHING, scheduled: ["Rex"], jobs: 1 })).toBe(
-      "No job runs until you open dawg-code again: one is set, for Rex.",
+      "No job runs until you open Dawg Code again: one is set, for Rex.",
     );
     // With messages waiting too.
     const waits = { waiting: ["Scout"], messages: 1 };
     expect(AWAY_WORDS.quitText({ ...NOTHING, ...set, ...waits, working: ["Rex"] })).toBe(
-      "Rex is working on a run. If you quit, it stops where it is, and no job or waiting message runs until you open dawg-code again: three jobs are set, for Rex and Moose, and one message waits, for Scout.",
+      "Rex is working on a run. If you quit, it stops where it is, and no job or waiting message runs until you open Dawg Code again: three jobs are set, for Rex and Moose, and one message waits, for Scout.",
     );
     expect(AWAY_WORDS.quitText({ ...NOTHING, ...waits, scheduled: ["Rex"], jobs: 1 })).toBe(
-      "No job or waiting message runs until you open dawg-code again: one job is set, for Rex, and one message waits, for Scout.",
+      "No job or waiting message runs until you open Dawg Code again: one job is set, for Rex, and one message waits, for Scout.",
     );
   });
 
   it("name no one when the engine host could not say who works", () => {
     const unsure = { ...NOTHING, unsure: true };
     expect(AWAY_WORDS.quitText(unsure)).toBe(
-      "Dawgs are working. If you quit, they stop where they are, and no job or waiting message runs until you open dawg-code again.",
+      "Dawgs are working. If you quit, they stop where they are, and no job or waiting message runs until you open Dawg Code again.",
     );
     expect(AWAY_WORDS.quitText({ ...unsure, completely: true })).toBe(
-      "Dawgs are working. They stop where they are, and no job or waiting message runs until you open dawg-code again.",
+      "Dawgs are working. They stop where they are, and no job or waiting message runs until you open Dawg Code again.",
     );
   });
 
@@ -91,7 +91,7 @@ describe.each(THEMES)("the Quit question (%s)", (theme) => {
       theme,
       store: createTestStore().store,
     });
-    const dialog = screen.getByRole("alertdialog", { name: "Quit dawg-code?" });
+    const dialog = screen.getByRole("alertdialog", { name: "Quit Dawg Code?" });
     expect(dialog).toHaveAccessibleDescription(AWAY_WORDS.quitText(ASK));
     expect(screen.getByText(AWAY_WORDS.keepHint)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Keep them working in the menu bar" }));
@@ -119,7 +119,7 @@ describe.each(THEMES)("the Quit question (%s)", (theme) => {
       { theme, store: createTestStore().store },
     );
     expect(
-      screen.getByRole("alertdialog", { name: "Quit dawg-code completely?" }),
+      screen.getByRole("alertdialog", { name: "Quit Dawg Code completely?" }),
     ).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Keep them working/ })).toBeNull();
     expect(screen.queryByText(AWAY_WORDS.keepHint)).toBeNull();
@@ -168,7 +168,7 @@ describe("the Quit question as main asks it", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "That could not be saved, so nothing changed: no room.",
     );
-    expect(screen.getByRole("alertdialog", { name: "Quit dawg-code?" })).toBeInTheDocument();
+    expect(screen.getByRole("alertdialog", { name: "Quit Dawg Code?" })).toBeInTheDocument();
     // Another answer, taken this time, closes it.
     away.answerQuit.mockResolvedValueOnce(null);
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
@@ -179,7 +179,7 @@ describe("the Quit question as main asks it", () => {
     const { away } = bridgeWith({ ...ASK, completely: true, canKeep: false });
     renderWithStore(<QuitQuestionContainer />, { theme: "dark", store: createTestStore().store });
     expect(
-      await screen.findByRole("alertdialog", { name: "Quit dawg-code completely?" }),
+      await screen.findByRole("alertdialog", { name: "Quit Dawg Code completely?" }),
     ).toBeInTheDocument();
     expect(away.quitShown).toHaveBeenCalled();
   });
@@ -198,11 +198,11 @@ describe.each(THEMES)("Settings → Dawgs, working while you are away (%s)", (th
     const onChange = vi.fn();
     renderInTheme(<BackgroundWork {...props} onChange={onChange} />, theme);
     expect(screen.getByRole("heading", { name: "Working while you are away" })).toBeInTheDocument();
-    const keep = screen.getByRole("switch", { name: "Keep dawgs working after dawg-code quits" });
+    const keep = screen.getByRole("switch", { name: "Keep dawgs working after Dawg Code quits" });
     expect(keep).not.toBeChecked();
     expect(keep).toHaveAccessibleDescription(AWAY_WORDS.keepText);
     expect(
-      screen.getByRole("switch", { name: "Open dawg-code when you log in" }),
+      screen.getByRole("switch", { name: "Open Dawg Code when you log in" }),
     ).not.toBeChecked();
     expect(
       screen.getByRole("switch", { name: "Keep the Mac awake while a run works" }),
@@ -270,8 +270,8 @@ describe.each(THEMES)("the offer at the first job (%s)", (theme) => {
     const offer = await screen.findByRole("region", { name: "Your first job" });
     expect(offer).toHaveTextContent("Two things you may want with them, both off now:");
     expect(store.getState().settings.awayOfferMade).toBe(true);
-    const keep = screen.getByRole("switch", { name: "Keep dawgs working after dawg-code quits" });
-    const login = screen.getByRole("switch", { name: "Open dawg-code when you log in" });
+    const keep = screen.getByRole("switch", { name: "Keep dawgs working after Dawg Code quits" });
+    const login = screen.getByRole("switch", { name: "Open Dawg Code when you log in" });
     expect(keep).not.toBeChecked();
     expect(login).not.toBeChecked();
     fireEvent.click(login);

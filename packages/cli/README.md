@@ -275,7 +275,7 @@ messages only; diagnostics go to standard error.
   dawg's slash commands, and the permission requests and plans to answer. Cancel interrupts the
   turn.
 - A card only the person answers (a workflow's step to a dawg, a job a dawg asks for) is not put to the editor: it is
-  refused at once, and the editor and the model are told where you can answer it, the dawg-code app
+  refused at once, and the editor and the model are told where you can answer it, the Dawg Code app
   or `dawg` at a terminal. A dawg's other asks are allowed once, with no "Always allow": its rules are
   yours to change.
 - Questions (AskUserQuestion) and MCP servers' requests for input go to an editor that shows ACP
@@ -379,7 +379,7 @@ needs.
 
 Dawgs (Phase 6 spec): long-lived helpers, each with a name, a role and instructions of its own. They
 are kept under `$DAWG_HOME/dawgs`, and an open app sees a change within about a second. No engine is
-started, but for `chat` and for `send --wait` with no dawg-code open: the commands use the engine's
+started, but for `chat` and for `send --wait` with no Dawg Code open: the commands use the engine's
 stores directly (`packages/engine/src/dawgs`, `desk.ts` first).
 
 | Command | Does |
@@ -405,7 +405,7 @@ that runs `dawg dawgs` to change a dawg is asked about every time, whatever rule
 (packages/engine/src/runtime/README.md, "Dawgs").
 
 Exit code 0 when done (also a declined `rm`), 2 for bad usage, a name or a handle that cannot be
-used, or an unknown dawg, 1 when a dawg cannot be used (made by a newer dawg-code, or broken), there
+used, or an unknown dawg, 1 when a dawg cannot be used (made by a newer Dawg Code, or broken), there
 are 24 already, or the disk refused, 130 for Ctrl+C at a question.
 
 ## `dawg dawgs send`
@@ -468,7 +468,7 @@ Milestone 19. Each reads and changes the files the app does, with no engine.
 | `runs <handle>` | What the dawg did with nobody watching, newest first: each run's id, when, how it ended or where it is, and what started it |
 | `log <run>` | One run: its report first, then its transcript as text. Thinking is left out, and a tool's input or result beyond 2,000 characters is cut; `--json` has them whole (`transcript`: `kind`, `time`, `text`, `tool?`, `failed?`) |
 | `jobs <handle>` | Its jobs: id, name, schedule, next run, mode, what it does, its last run. One that starts on an event has that in place of its schedule, whole (the folder, every line of the command, or the pull request), who watches for it, and when it last started by itself. This command watches nothing, so in JSON `trigger.watching` is false and `trigger.why` says who does |
-| `jobs <handle> pause\|resume\|rm <id>` | Changes one, as the app's Jobs view does. Pausing or deleting takes a run of it out of the inbox before it starts, and stops the command it watches with, in dawg-code or `dawg dawgs host`, within about a second; resuming starts it there. `rm` asks, or `--yes` |
+| `jobs <handle> pause\|resume\|rm <id>` | Changes one, as the app's Jobs view does. Pausing or deleting takes a run of it out of the inbox before it starts, and stops the command it watches with, in Dawg Code or `dawg dawgs host`, within about a second; resuming starts it there. `rm` asks, or `--yes` |
 | `jobs <handle> run <id>` | Leaves a run of it in the inbox now, as Run now does, and says when it starts |
 | `groups` | Every group chat: its id, name, members and state |
 | `groups show <group>` | Its members and limits, and everything said in it, each message under its member's name |
@@ -483,14 +483,14 @@ it open; talking in one is the app's. Reading a report here leaves it unread in 
 A transcript holds what a model read and wrote. It is printed as text, with control, direction and
 invisible characters written out, each part indented under the line that says whose it is. At a terminal
 a long line is wrapped to its width under that indent, so nothing in it can move the cursor, change a
-colour, or stand at the left edge, where only dawg-code's own lines do. Through a pipe or into a file
+colour, or stand at the left edge, where only Dawg Code's own lines do. Through a pipe or into a file
 lines are written as they are: what shows them later wraps them its own way. Exit codes as `dawg dawgs`; a
 jobs file that cannot be read is 1, with why.
 
 ## `dawg dawgs host`
 
 `dawg dawgs host [model options]` runs the dawgs' work with nobody there from this terminal, for a
-Mac with no dawg-code open (Phase 6, milestone 16). It is the app's runner in this process: each
+Mac with no Dawg Code open (Phase 6, milestone 16). It is the app's runner in this process: each
 message left in a dawg's inbox, and each job as it comes due or (milestone 18) its event happens,
 becomes a run, and a line is printed as each run starts and ends (the time, the dawg, what started
 it, a job by its name, how it ended), never what it was asked nor its report. It keeps the jobs'
@@ -498,8 +498,8 @@ watch commands running meanwhile, and stops them with itself.
 
 Only one process runs this work: the one holding `$DAWG_HOME/dawgs/host.lock` (the process id, the
 Mac's name, when, and whether it is the app or a terminal). It refuses, with exit code 1 and a
-sentence naming the holder, while dawg-code or another terminal holds it; the app, opened while it
-runs, takes the lock over as soon as it stops. Ctrl-C stops it as quitting dawg-code completely
+sentence naming the holder, while Dawg Code or another terminal holds it; the app, opened while it
+runs, takes the lock over as soon as it stops. Ctrl-C stops it as quitting Dawg Code completely
 does: the engine closes, a run at work ends stopped, one waiting on you is left waiting for the
 next host, and messages stay in their inboxes. A second Ctrl-C meanwhile only says that it still
 stops. It exits 130 (143 for SIGTERM).
@@ -528,7 +528,7 @@ opened, as its dawg's, by `dawg --resume <id>`; `--continue` never picks one.
 
 Milestone 9: what a dawg suggests (a new dawg, or a change to itself) is shown whole and written
 out, and answered `y` or `n` (`n <reason>` says why). A yes takes it as shown, with no grant given:
-nothing on the card can be changed here, and one dawg-code would refuse as it stands can only be
+nothing on the card can be changed here, and one Dawg Code would refuse as it stands can only be
 answered not now. The app's card can change it.
 
 Milestone 15: so is a job a dawg asks for (`CronCreate` with `durable: true`): its name, its
@@ -552,7 +552,7 @@ grant <handle>` lets it do one thing more, and `revoke` takes it back, from its 
 - `--folder <path>` lets it read a folder, and with `--write` change it too; its commands are then
   judged by its mode and rules. A path is kept by where it really leads. A whole home folder or
   disk, `~/Library`, the folders that keep credentials (`~/.ssh`, `~/.aws`, `~/.config` and the
-  like) and dawg-code's data folder are refused, with what is inside them or holds them.
+  like) and Dawg Code's data folder are refused, with what is inside them or holds them.
   `revoke --folder <path> --write` takes back writing alone.
 - `--host <host>` lets its commands reach a host, and WebFetch fetch from it without asking: a name,
   or `*.name` for every name under it; never an address or a name on a private network.

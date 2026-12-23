@@ -96,7 +96,7 @@ const report = (outcome: NonNullable<DawgRunInfo["report"]>["outcome"]) => ({
 });
 
 describe("what a run's end says", () => {
-  it("in dawg-code's words around the dawg's name, never the prompt or the answer", () => {
+  it("in Dawg Code's words around the dawg's name, never the prompt or the answer", () => {
     expect(noticeOfEnd("Rex", ended({ report: report("finished") }))).toEqual({
       dawgId: "d-rex00000",
       runId: "r-000000000001",

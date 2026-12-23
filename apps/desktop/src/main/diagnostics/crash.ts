@@ -5,7 +5,7 @@
  * default under Application Support. Export diagnostics offers the dumps (export.ts).
  *
  * Electron's own `logs` path is moved under the data root too (`<data root>/logs`), so nothing
- * that asks for it makes `~/Library/Logs/dawg-code`.
+ * that asks for it makes `~/Library/Logs/Dawg Code`.
  */
 import path from "node:path";
 import type { CrashReporterStartOptions } from "electron";
@@ -25,7 +25,7 @@ export interface CrashReporterDeps {
 
 /** What the reporter is started with: saved here, never sent. */
 export const CRASH_REPORTER_OPTIONS: CrashReporterStartOptions = {
-  productName: "dawg-code",
+  productName: "Dawg Code",
   uploadToServer: false,
 };
 

@@ -357,8 +357,8 @@ export async function lockWithin(
  */
 async function readFile(file: string, folder: string | null, jobs: boolean): Promise<DurableRead> {
   let handle: Awaited<ReturnType<typeof open>> | undefined;
-  // Milestone 15: in the Dawgs tab the app is "dawg-code", so "dawg" is never unclear.
-  const app = jobs ? "dawg-code" : "dawg";
+  // Milestone 15: in the Dawgs tab the app is "Dawg Code", so "dawg" is never unclear.
+  const app = jobs ? "Dawg Code" : "dawg";
   try {
     const info = await lstat(file).catch((error: NodeJS.ErrnoException) => {
       if (error.code === "ENOENT" || error.code === "ENOTDIR") return null;
@@ -436,7 +436,7 @@ function broken(file: string, jobs: boolean, why: string): DurableRead {
   return {
     kind: "broken",
     reason: jobs
-      ? `dawg-code's file of this dawg's jobs (${file}) is not used: ${why}.`
+      ? `Dawg Code's file of this dawg's jobs (${file}) is not used: ${why}.`
       : `dawg's store of durable tasks for this folder (${file}) is not used: ${why}.`,
   };
 }

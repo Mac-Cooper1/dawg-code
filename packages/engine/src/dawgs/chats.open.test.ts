@@ -163,7 +163,7 @@ describe("opening a chat", () => {
     const late = opened.filter((result) => result.status === "rejected");
     expect(late).toHaveLength(1);
     expect(String(late[0]?.reason.message)).toBe(
-      "This chat with Rex is open in another dawg-code. Close it there first.",
+      "This chat with Rex is open in another Dawg Code. Close it there first.",
     );
     const [winner] = opened.flatMap((result) =>
       result.status === "fulfilled" ? [result.value] : [],
@@ -414,7 +414,7 @@ describe("deleting a dawg", () => {
     const id = await h.make();
     const here = await h.engine.chats.open(id, NEW);
     const there = await h.newEngine().chats.open(id, MAIN);
-    const said = "A chat with Rex is open in another dawg-code, so nothing was deleted.";
+    const said = "A chat with Rex is open in another Dawg Code, so nothing was deleted.";
     expect(await refusal(h.engine.chats.delete(id))).toContain(said);
     // Nothing was closed for nothing, and the terminal's own delete is refused alike.
     expect(here.closed).toBe(false);

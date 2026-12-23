@@ -261,10 +261,10 @@ describe("a card only the person answers (onlyThePersonCard)", () => {
     expect(onlyThePersonCard({ ...base, askedBy: scout })).toBe(false);
     // Where it is refused, it says where the person can answer: a coding session's, in that one.
     expect(personOnlyRefusal({ ...base, dawgGrant: grant })).toBe(
-      "Only the person can answer this, in the dawg-code app or with `dawg dawgs chat` at a terminal.",
+      "Only the person can answer this, in the Dawg Code app or with `dawg dawgs chat` at a terminal.",
     );
     expect(personOnlyRefusal({ ...base, dawgStep: step })).toBe(
-      "Only the person can answer this, in the dawg-code app or with `dawg` at a terminal.",
+      "Only the person can answer this, in the Dawg Code app or with `dawg` at a terminal.",
     );
     const no = { behavior: "deny", message: "Not here.", unasked: true };
     expect(PermissionResponseSchema.parse(no)).toEqual(no);

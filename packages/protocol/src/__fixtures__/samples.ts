@@ -854,7 +854,7 @@ export const dawg: Dawg = {
 const unreadableDawg: UnreadableDawg = {
   id: "d-00000000",
   problem: "newer",
-  message: "Scout was made by a newer dawg-code. Update dawg-code to use it.",
+  message: "Scout was made by a newer Dawg Code. Update Dawg Code to use it.",
   name: "Scout",
   handle: "scout",
 };
@@ -1505,7 +1505,7 @@ const dawgSamples = {
         {
           id: "g-00000009",
           problem: "newer" as const,
-          message: "Made by a newer dawg-code.",
+          message: "Made by a newer Dawg Code.",
           name: "Launch",
         },
       ],

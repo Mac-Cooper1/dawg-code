@@ -112,7 +112,7 @@ async function worktreeInclude(context: ReportContext): Promise<CompatItem[]> {
     ? [other(displayPath(path, context), source, "invalid", [read.message])]
     : [
         other(displayPath(path, context), source, "loaded", [
-          "dawg-code copies the ignored files it lists into each new worktree.",
+          "Dawg Code copies the ignored files it lists into each new worktree.",
         ]),
       ];
 }

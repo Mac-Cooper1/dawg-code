@@ -341,14 +341,14 @@ describe("dawg dawgs rm", () => {
     await writeFile(file, (await readFile(file, "utf8")).replace('"v": 1', '"v": 2'));
     const listed = await run(["list"]);
     expect(listed.code).toBe(EXIT.ok);
-    expect(listed.stdout).toContain(`${id}  Rex was made by a newer dawg-code.`);
+    expect(listed.stdout).toContain(`${id}  Rex was made by a newer Dawg Code.`);
     for (const argv of [
       ["show", "rex"],
       ["edit", "rex", "--name", "Max"],
     ]) {
       const refused = await run(argv);
       expect(refused.code).toBe(EXIT.error);
-      expect(refused.stderr).toContain("Rex was made by a newer dawg-code.");
+      expect(refused.stderr).toContain("Rex was made by a newer Dawg Code.");
     }
     expect((await run(["rm", "rex", "--yes"])).stdout).toContain("Deleted @rex\n");
     await mkdir(path.join(store.dir, "d-00000000"), { recursive: true });
@@ -545,7 +545,7 @@ describe("what another process wrote", () => {
     for (const argv of [["list"], REX]) {
       const refused = await run(argv);
       expect(refused.code).toBe(EXIT.error);
-      expect(refused.stderr).toContain("so dawg-code does not use it");
+      expect(refused.stderr).toContain("so Dawg Code does not use it");
     }
   });
 });

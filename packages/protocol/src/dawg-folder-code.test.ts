@@ -17,7 +17,7 @@ describe("code in a dawg's folder", () => {
       /^The hooks, skills and subagents in Rex’s folder run in the same sandbox as its commands\./,
     );
     expect(dawgFolderText(REX, [item("hook")], false)).toBe(
-      "These hooks may run. dawg-code asks again if any of them changes.",
+      "These hooks may run. Dawg Code asks again if any of them changes.",
     );
     expect(dawgFolderText(REX, [], true)).toBe("Nothing in Rex’s folder needs your consent.");
   });

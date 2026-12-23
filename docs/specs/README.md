@@ -24,7 +24,7 @@ These apply to every phase. A spec only repeats them where it adds something.
 
 | Thing                       | Name                                           |
 | --------------------------- | ---------------------------------------------- |
-| App                         | dawg-code                                      |
+| App                         | Dawg Code                                      |
 | Command-line tool           | `dawg`                                         |
 | Config directories          | `.dawg/` in a project, `~/.dawg/` for the user |
 | Environment variable prefix | `DAWG_`                                        |
@@ -32,7 +32,7 @@ These apply to every phase. A spec only repeats them where it adds something.
 | The second tab (Phase 6)    | Dawgs                                          |
 | One helper in that tab      | a dawg, called by its own name                 |
 
-Nothing a person sees calls a dawg a bot or an agent. "Subagent" keeps its meaning on the coding side. In the Dawgs tab the app is "dawg-code", so that "dawg" is never unclear.
+Nothing a person sees calls a dawg a bot or an agent. "Subagent" keeps its meaning on the coding side. In the Dawgs tab the app is "Dawg Code", so that "dawg" is never unclear.
 
 ### Repo and toolchain
 

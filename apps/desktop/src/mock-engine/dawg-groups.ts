@@ -130,7 +130,7 @@ export class MockGroups {
     if (this.#groups.size >= DAWG_GROUP_LIMITS.groups) {
       throw new RpcError(
         ErrorCodes.InvalidState,
-        `There are ${DAWG_GROUP_LIMITS.groups} group chats, the most dawg-code keeps. Delete one first.`,
+        `There are ${DAWG_GROUP_LIMITS.groups} group chats, the most Dawg Code keeps. Delete one first.`,
       );
     }
     const name = this.#name(params.name);

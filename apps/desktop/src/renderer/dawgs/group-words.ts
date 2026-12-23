@@ -1,7 +1,7 @@
 /**
  * The words of group chats in the app (Phase 6, milestone 8): the roster's group chats, "New group
  * chat", the group chat's page, its transcript's lines and `@` in its composer. Held to the same
- * rule as ./words.ts by its test: a dawg is called by its name, and the app is "dawg-code".
+ * rule as ./words.ts by its test: a dawg is called by its name, and the app is "Dawg Code".
  */
 import type { DawgGroupPause } from "@dawg/protocol";
 

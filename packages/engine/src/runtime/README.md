@@ -764,7 +764,7 @@ with `team.ts` (the teammates in the prompt, `DawgList`) and `line.ts` (one at a
   of its own), its prompt after `NO_WAIT.fromTeammate`; one let by a grant starts only while the
   grant still holds. Its row is a background one with `dawg.runId`, which follows the runner
   (`followRuns`, `runPlace`), and is followed again when the session opens after a restart. When
-  the run ends, the sender hears (`../dawgs/wakes.ts`): the report as dawg-code's note, the
+  the run ends, the sender hears (`../dawgs/wakes.ts`): the report as Dawg Code's note, the
   teammate's words quoted line by line, and an idle chat of an unpaused dawg woken with a turn of
   its own (`wake`, `turn.started.dawgWake`; hooks get `dawg_wake`). A run or a member session is
   never woken; a session closed here takes the note at its next turn here (`HandoffTeam.woken`).
@@ -819,7 +819,7 @@ speaks).
   "member"}`), opened by `DawgChats.openMember` as the dawg is now and closed after each turn, held by
   the group chat and never by a connection (`RuntimeInit.member`). Its prompt is `linesMessage`: the
   lines said since it last spoke, each labelled, a teammate's quoted line by line and written out,
-  after dawg-code's note (`prompt`'s `dawgGroup`): the group's note on its first turn, then whose
+  after Dawg Code's note (`prompt`'s `dawgGroup`): the group's note on its first turn, then whose
   turn it is. The turn is `turn.started.group`: never read for what it mentions, no person's words
   to auto mode's check (which reads the group chat's person messages through the link), told to
   UserPromptSubmit hooks as `dawg_group`, and holding text from outside when a teammate's lines are
@@ -872,14 +872,14 @@ Phase 6, milestone 12 (docs/specs/phase-6-dawgs.md, "Runs, jobs and reports"); t
 - **The run** is a session of the dawg in its `runs/` (`DawgChats.openUnattended`, meta `dawg:
   {id, kind: "run"}`), background work on the model, held by the runner and in no connection's open
   sessions. It is opened with `RuntimeInit.unattended`: the session is the first of its own chain
-  (`ownRunLink`), with its prompt after dawg-code's note (`RUNS.fromElsewhere`), its turn holding text
+  (`ownRunLink`), with its prompt after Dawg Code's note (`RUNS.fromElsewhere`), its turn holding text
   from outside from the start, no mention read, auto mode's check given no words of the person's, and
   no `DawgCreate` or `DawgEdit` (a run suggests nothing). It may hand work on one hop; its teammates'
   asks are raised in it.
 - **Asks wait.** Permission requests, MCP servers' requests for input and the first-handoff card
   are raised in the run (questions and plans are not: nobody is there to talk them through), the
   dawg shows "Needs you", and each waits `budgets.askWaitMinutes`, else the settings' default, else
-  `limits.handoffWaitMs` (60 minutes); then it is refused with dawg-code's note and the run goes on.
+  `limits.handoffWaitMs` (60 minutes); then it is refused with Dawg Code's note and the run goes on.
   A waiting run holds no room. `permission.respond` answers by the run's session id from any
   connection (`engine.runner.session(id)`).
 - **Budgets** (`budgets.ts`): a dawg's own (`record.budgets`, `dawg.update`), else the settings'
@@ -921,7 +921,7 @@ Phase 6, milestone 12 (docs/specs/phase-6-dawgs.md, "Runs, jobs and reports"); t
 - **Protected:** `inbox/` and `activity.jsonl` join the dawgs' protected paths in every session, and
   are closed to sandboxed commands.
 - **One message by itself** (milestone 19, `runOne`): for a terminal that waits for a report with no
-  dawg-code to run it. Started or not, the runner runs that one message under its inbox's lock and the
+  Dawg Code to run it. Started or not, the runner runs that one message under its inbox's lock and the
   usual limits, looks at no other, and fires no job. Its asks are refused at once (`NO_WAIT_MS`), since
   no connection reaches that engine. It takes no host lock (milestone 16) and minds no battery: the run
   is the work of a person who waits for it. A host that opens meanwhile leaves it alone, and its
@@ -977,7 +977,7 @@ Phase 6, milestone 17 (docs/specs/phase-6-dawgs.md, "The workspace"); the code i
   loose, checked out or in a worktree, that a Mac's disk would take for the new one or for a folder
   on its way (`clashes`), and `bringName` compares as the disk does.
 - **`clones.json`** (`<id>/clones.json`, v: 1) names each copy's folder, its repository, the branch
-  and commit it started from and what was brought in. It is dawg-code's: a protected path to every
+  and commit it started from and what was brought in. It is Dawg Code's: a protected path to every
   session, closed to sandboxed commands, read bounded without following a link; one that cannot be
   read or is newer stops copies being made or brought until it reads again.
 

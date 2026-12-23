@@ -178,7 +178,7 @@ describe.each(THEMES)("Settings → Models (%s)", (theme) => {
       ...state,
       machine: { ...state.machine, translated: true },
     });
-    const notice = screen.getByRole("region", { name: "This is the Intel version of dawg-code" });
+    const notice = screen.getByRole("region", { name: "This is the Intel version of Dawg Code" });
     expect(notice).toHaveTextContent(/runs through Rosetta, so it cannot run models here/);
     await user.click(
       within(notice).getByRole("button", { name: "Get the Apple silicon download" }),
@@ -194,7 +194,7 @@ describe.each(THEMES)("Settings → Models (%s)", (theme) => {
 
   it("has no Rosetta notice on an Apple silicon Mac running its own app", () => {
     setup(theme);
-    expect(screen.queryByText("This is the Intel version of dawg-code")).toBeNull();
+    expect(screen.queryByText("This is the Intel version of Dawg Code")).toBeNull();
   });
 
   it("shows downloads with their controls", async () => {

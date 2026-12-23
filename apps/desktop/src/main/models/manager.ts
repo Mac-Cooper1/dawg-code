@@ -103,8 +103,8 @@ export const NO_MODEL_MESSAGE = "No model is installed yet. Download one in Sett
  * cannot run there: nothing loads on this Mac, and models on a server still work.
  */
 export const TRANSLATED_MESSAGE =
-  "This is the Intel version of dawg-code, running through Rosetta, so it cannot run models on this Mac. The Apple silicon download can. Until then, use a model on a server.";
-export const TRANSLATED_FIT_NOTE = "Needs the Apple silicon download of dawg-code.";
+  "This is the Intel version of Dawg Code, running through Rosetta, so it cannot run models on this Mac. The Apple silicon download can. Until then, use a model on a server.";
+export const TRANSLATED_FIT_NOTE = "Needs the Apple silicon download of Dawg Code.";
 
 /** Everything the manager reaches outside itself. `models/index.ts` plugs in @dawg/models. */
 export interface ModelBackend {

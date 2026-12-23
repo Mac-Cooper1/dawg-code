@@ -72,7 +72,7 @@ export function GeneralPage(props: GeneralPageProps) {
       <div className={page.switches}>
         <SettingSwitch
           title="Notify me when a session or a dawg needs me or finishes"
-          description="Only while dawg-code is in the background. Click one to open its session or dawg."
+          description="Only while Dawg Code is in the background. Click one to open its session or dawg."
           checked={props.notifications}
           onChange={props.onSetNotifications}
         />

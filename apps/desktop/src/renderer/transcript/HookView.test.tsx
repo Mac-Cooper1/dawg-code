@@ -274,7 +274,7 @@ describe.each(THEMES)("HookSkippedView (%s)", (theme) => {
 
   it("names a dawg's folder in its chat, never a project", () => {
     renderInTheme(
-      <SpeakerContext.Provider value={{ name: "Rex", app: "dawg-code" }}>
+      <SpeakerContext.Provider value={{ name: "Rex", app: "Dawg Code" }}>
         <HookSkippedView item={skippedItem()} env={makeEnv()} />
       </SpeakerContext.Provider>,
       theme,

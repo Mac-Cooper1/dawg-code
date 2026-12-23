@@ -284,7 +284,7 @@ export function createAway(deps: AwayDeps): Away {
       } catch (error) {
         // Whoever opened it, a window shows.
         deps.log(
-          `Whether the login item opened dawg-code could not be told: ${error instanceof Error ? error.message : String(error)}`,
+          `Whether the login item opened Dawg Code could not be told: ${error instanceof Error ? error.message : String(error)}`,
         );
       }
       followTray();
@@ -327,7 +327,7 @@ export function createAway(deps: AwayDeps): Away {
       void decide(byTray)
         .catch((error: unknown) => {
           deps.log(
-            `Quitting could not be decided, so dawg-code quits: ${error instanceof Error ? error.message : String(error)}`,
+            `Quitting could not be decided, so Dawg Code quits: ${error instanceof Error ? error.message : String(error)}`,
           );
           letGo();
         })
@@ -382,7 +382,7 @@ export function createAway(deps: AwayDeps): Away {
     used() {
       if (shutDownAt === null || now() - shutDownAt < SHUTDOWN_MS) return;
       shutDownAt = null;
-      deps.log("dawg-code is in use again: the Mac's shutdown was called off.");
+      deps.log("Dawg Code is in use again: the Mac's shutdown was called off.");
     },
     dispose() {
       disposed = true;

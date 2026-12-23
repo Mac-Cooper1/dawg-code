@@ -1172,7 +1172,7 @@ const HELP: Command[] = [
   },
   {
     id: "help.github",
-    title: "Open dawg-code on GitHub",
+    title: "Open Dawg Code on GitHub",
     group: "Help",
     keywords: ["website", "source", "repository", "issues", "report a problem"],
     run: ({ actions }) => run(actions.openExternal(PROJECT_URL)),

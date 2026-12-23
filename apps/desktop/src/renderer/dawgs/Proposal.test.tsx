@@ -86,7 +86,7 @@ describe.each(THEMES)("a dawg's suggestion (%s)", (theme) => {
   );
 
   it(
-    "refuses a field changed to something dawg-code would not keep, there, and keeps the card",
+    "refuses a field changed to something Dawg Code would not keep, there, and keeps the card",
     SLOW,
     async () => {
       const { user } = await dawgsWindow(theme, "five");
@@ -128,7 +128,7 @@ describe.each(THEMES)("a dawg's suggestion (%s)", (theme) => {
     expect(boxes).toHaveLength(4);
     expect(boxes[3]).toBeDisabled();
     expect(boxes[3]?.closest("label")).toHaveTextContent(
-      "This is in dawg-code's data folder, which no dawg is ever granted.",
+      "This is in Dawg Code's data folder, which no dawg is ever granted.",
     );
     expect(boxes[0]).toBeEnabled();
     await user.clear(field("Name"));

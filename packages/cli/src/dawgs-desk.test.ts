@@ -302,7 +302,7 @@ describe("jobs", () => {
     // Run now: one run in the inbox, the same one while it waits, and when it starts.
     const first = await good("jobs", "rex", "run", morning.id);
     expect(first).toContain("Left a run of Morning check, as r-");
-    expect(first).toContain("It starts while dawg-code is open, even with no window.");
+    expect(first).toContain("It starts while Dawg Code is open, even with no window.");
     expect(await inbox()).toHaveLength(1);
     const { run } = await json<{ run: DawgRunInfo }>("jobs", "rex", "run", "morning check");
     expect((await inbox()).map(({ id }) => id)).toEqual([run.runId]);
@@ -368,7 +368,7 @@ describe("jobs", () => {
     expect(list).toContain(
       "    The pull request it looks at: github.com/me/tally, pull request 12\n",
     );
-    expect(list).toContain("    It is watched while dawg-code is open, even with no window.\n");
+    expect(list).toContain("    It is watched while Dawg Code is open, even with no window.\n");
     expect(list).toContain("    Has not started by itself yet\n");
     expect(list).not.toContain("next at");
 
@@ -386,7 +386,7 @@ describe("jobs", () => {
     expect(jobs[1]?.trigger).toMatchObject({
       event: { kind: "command", command: "tail -F build.log |\n  grep FAIL" },
       watching: false,
-      why: "It is watched while dawg-code is open, even with no window.",
+      why: "It is watched while Dawg Code is open, even with no window.",
       lastFiredAt: null,
     });
 
@@ -396,7 +396,7 @@ describe("jobs", () => {
     const held = { pid: process.ppid, hostname: hostname(), since, token: "c".repeat(24) };
     await writeFile(lock, JSON.stringify({ ...held, by: "app" }));
     expect(await good("jobs", "scout")).toContain(
-      "It is watched by dawg-code, which runs the dawgs' work now.",
+      "It is watched by Dawg Code, which runs the dawgs' work now.",
     );
     const app = path.join(h.dawgHome, "settings.json");
     const kept = await readFile(app, "utf8");
@@ -437,7 +437,7 @@ describe("jobs", () => {
       /Builds, when a line comes from a command, paused, default mode$/m,
     );
     expect(await good("jobs", "scout", "resume", "Builds")).toBe(
-      "Resumed Builds. It is watched while dawg-code is open, even with no window.\n",
+      "Resumed Builds. It is watched while Dawg Code is open, even with no window.\n",
     );
     expect((await jobs())[1]?.paused).toBe(false);
 
@@ -448,7 +448,7 @@ describe("jobs", () => {
     expect(await listed()).toHaveLength(1);
   });
 
-  it("say when a run could not be taken out, since another dawg-code is at work there", async () => {
+  it("say when a run could not be taken out, since another Dawg Code is at work there", async () => {
     const [morning] = await listed();
     await good("jobs", "rex", "run", morning?.id ?? "");
     const hold = await desk.inbox.hold(ids.rex);
@@ -563,7 +563,7 @@ describe("group chats", () => {
     ]) {
       const out = await dawgs("groups", ...argv);
       expect(out.code, out.stderr).toBe(EXIT.error);
-      expect(out.stderr).toContain("Release is open in another dawg-code");
+      expect(out.stderr).toContain("Release is open in another Dawg Code");
     }
     await good("groups", "edit", "release", "--rounds", "4");
     await rm(lock);

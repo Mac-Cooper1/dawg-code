@@ -263,13 +263,13 @@ describe("dawg dawgs host", () => {
     expect(reports).toEqual(["stopped"]);
   });
 
-  it("refuses while dawg-code holds the host lock, naming it", async () => {
+  it("refuses while Dawg Code holds the host lock, naming it", async () => {
     await start();
     const app = await appHolds();
     const refused = await h.run(["dawgs", "host", "--endpoint", h.mock.baseUrl]);
     expect(refused.code).toBe(EXIT.error);
     expect(refused.stderr).toContain(
-      `dawg-code runs the dawgs' work already (process ${app.pid} on`,
+      `Dawg Code runs the dawgs' work already (process ${app.pid} on`,
     );
     expect(refused.stderr).toContain(path.join(h.dawgHome, "dawgs", "host.lock"));
     // No model was asked for anything.
@@ -284,7 +284,7 @@ describe("dawg dawgs host", () => {
       stdin: "Hello\n",
     });
     expect(refused.code).toBe(EXIT.error);
-    expect(refused.stderr).toContain(`dawg-code is running (process ${app.pid} on`);
+    expect(refused.stderr).toContain(`Dawg Code is running (process ${app.pid} on`);
     expect(refused.stderr).toContain("a second copy of the model would not fit in memory");
     const served = await h.run(["dawgs", "chat", "rex", "--endpoint", h.mock.baseUrl], {
       stdin: "Hello\n",

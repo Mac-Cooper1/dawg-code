@@ -66,7 +66,7 @@ const PAGES: readonly { id: SettingsPage; label: string; comingLine: string }[] 
   {
     id: "shortcuts",
     label: "Shortcuts",
-    comingLine: "Every keyboard shortcut in dawg-code, in one list.",
+    comingLine: "Every keyboard shortcut in Dawg Code, in one list.",
   },
   // Phase 6, milestone 6: the Dawgs tab's own settings.
   {
