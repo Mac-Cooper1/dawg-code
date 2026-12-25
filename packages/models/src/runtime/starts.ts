@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { lstat, readdir, rename, unlink, utimes } from "node:fs/promises";
+import { lstat, open, readdir, rename, unlink, utimes } from "node:fs/promises";
 import { join } from "node:path";
 import { requestJson } from "../endpoint/http.ts";
 import {
@@ -32,8 +32,9 @@ import { propsSchema } from "./server-info.ts";
  *
  * Files are whole or not there. The pinned build (b12359) refuses a file that is not a slot file,
  * but aborts, server and all, on one whose end is missing (`GGML_ASSERT(nread <= state_size)`,
- * seen 2026-12-25). So a slot is saved under a name nobody restores and renamed once the server
- * says it is done, and a file the server did not survive is deleted like one it refused.
+ * seen 2026-12-25). So a slot is saved under a name nobody restores, and renamed once the server
+ * says it is done and the disk has all of it, power cut or not. A file the server did not survive
+ * all the same is deleted like one it refused.
  */
 
 /** What the saved starts of a folder may take together: 8 GiB, about seven of 10,000 tokens. */
@@ -210,9 +211,15 @@ export function createStartStore(options: StartStoreOptions): StartStore {
     const unfinished = randomBytes(32).toString("hex");
     try {
       const result = await saveSlot(target, slot, unfinished);
-      const written = (await lstat(pathOf(unfinished))).size;
-      if (written < result.bytes) {
-        throw new Error(`${written} of ${result.bytes} bytes were written`);
+      const file = await open(pathOf(unfinished), "r+");
+      try {
+        const written = (await file.stat()).size;
+        if (written < result.bytes) {
+          throw new Error(`${written} of ${result.bytes} bytes were written`);
+        }
+        await file.sync();
+      } finally {
+        await file.close();
       }
       await rename(pathOf(unfinished), pathOf(key));
       log(`Saved a start: ${size(result)} in ${since(began)}.`);
