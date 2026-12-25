@@ -1,10 +1,48 @@
 # Eval scoreboard
 
-Sources: `coding-level-1-lean.jsonl`
+Sources: `coding-level-1-full.jsonl`, `coding-level-1-lean.jsonl`
 
 | Agent | Model | Prompt set | Passed | Pass rate | Tasks | Skipped | Errors |
 | --- | --- | --- | --- | --- | --- | --- | --- |
+| dawg | qwen3.5-4b-q4 | full | 7/8 | 88% | 8 | 0 | 0 |
 | dawg | qwen3.5-4b-q4 | lean | 7/8 | 88% | 8 | 0 | 0 |
+
+## dawg / qwen3.5-4b-q4 / full set
+
+Endpoint: `http://127.0.0.1:18435/v1`
+Label: Intel MacBook Pro 2019 (i7-8557U, 16 GB), CPU only, IQ4_XS, time limits x3
+
+Cost columns are medians per run.
+
+| Task | Level | Passed | Pass rate | Wall (s) | Requests | Prefix tokens | Prompt tokens | Completion tokens | Malformed tool calls (total) | Cache reuse |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `add-default-parameter` | 1 | 1/1 | 100% | 623.7 | 4 | 9873 | 41636 | 603 | 0 | 0.75 |
+| `change-json-value` | 1 | 0/1 | 0% | 519.2 | 3 | 9851 | 30502 | 254 | 0 | 0.66 |
+| `change-value-in-two-files` | 1 | 1/1 | 100% | 639.4 | 5 | 9865 | 52548 | 753 | 0 | 0.80 |
+| `create-small-module` | 1 | 1/1 | 100% | 762.9 | 6 | 9889 | 63316 | 1427 | 0 | 0.84 |
+| `fix-one-line-bug` | 1 | 1/1 | 100% | 738.4 | 7 | 9854 | 77747 | 979 | 0 | 0.85 |
+| `fix-syntax-error` | 1 | 1/1 | 100% | 568.4 | 4 | 9845 | 41609 | 432 | 0 | 0.75 |
+| `note-one-fact` | 1 | 1/1 | 100% | 525.6 | 3 | 9859 | 30921 | 214 | 0 | 0.66 |
+| `run-script-save-output` | 1 | 1/1 | 100% | 522.1 | 3 | 9849 | 29958 | 326 | 0 | 0.67 |
+| **Overall** |  | 7/8 | 88% | 596.1 | 4 | 9857 | 41623 | 518 | 0 | 0.75 |
+
+| Level | Tasks | Passed | Pass rate |
+| --- | --- | --- | --- |
+| 1 | 8 | 7/8 | 88% |
+
+Waits and speeds, medians per run.
+
+| Task | First read (s) | First token (s) | First answer (s) | Read (tokens/s) | Generate (tokens/s) | Reading (s) | Generating (s) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `add-default-parameter` | 459.7 | 459.7 | 469.4 | 21.1 | 4.7 | 493.6 | 127.8 |
+| `change-json-value` | 439.8 | 439.9 | 448.4 | 22.1 | 4.9 | 464.7 | 51.7 |
+| `change-value-in-two-files` | 442.1 | 442.1 | 454.5 | 21.8 | 4.8 | 480.4 | 155.9 |
+| `create-small-module` | 443.4 | 443.5 | 453.2 | 21.7 | 4.8 | 463.4 | 296.2 |
+| `fix-one-line-bug` | 444.6 | 444.6 | 453.0 | 21.4 | 4.7 | 528.2 | 206.6 |
+| `fix-syntax-error` | 440.8 | 440.8 | 448.1 | 21.9 | 4.9 | 477.1 | 88.2 |
+| `note-one-fact` | 444.9 | 445.0 | 452.3 | 21.8 | 4.9 | 479.9 | 43.5 |
+| `run-script-save-output` | 441.4 | 441.4 | 450.5 | 22.1 | 4.9 | 453.0 | 65.9 |
+| **Overall** | 442.8 | 442.8 | 452.6 | 21.8 | 4.9 | 478.5 | 108.0 |
 
 ## dawg / qwen3.5-4b-q4 / lean set
 
