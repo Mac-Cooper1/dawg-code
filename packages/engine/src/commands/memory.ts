@@ -166,7 +166,11 @@ export const memoryCommand: SlashCommand = {
     const show = (file: string) => displayPath(file, s.cwd, ctx.homeDir);
     const lines: string[] = [];
     const memory = s.memory;
-    if (memory === null) {
+    if (s.promptSet?.memory === false) {
+      lines.push(
+        `Memory is left out of this session: it started with the ${s.promptSet.id} prompt set (${s.promptSet.about}), so the model neither reads nor keeps it. What is saved stays for sessions with the full set.`,
+      );
+    } else if (memory === null) {
       lines.push("Auto memory is off for this session.");
     } else {
       await mkdir(memory.directory, { recursive: true });

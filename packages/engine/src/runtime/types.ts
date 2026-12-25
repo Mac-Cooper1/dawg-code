@@ -33,6 +33,7 @@ import type { BackgroundBehaviour, GateClock } from "../model/gate.ts";
 import type { SlotPool } from "../model/slots.ts";
 import type { NpmOptions } from "../plugins/fetch-archives.ts";
 import type { GitOptions } from "../plugins/git.ts";
+import type { PromptSetId } from "../prompt/sets.ts";
 import type { PullRequestOptions } from "../pull-request/tracker.ts";
 import type { Durability } from "../session/index.ts";
 import type { CodeTrust } from "../trust/index.ts";
@@ -165,6 +166,12 @@ export interface EngineOptions {
   generateTitles?: boolean;
   /** How the transcript is flushed to the drive. Default "batched". */
   durability?: Durability;
+  /**
+   * What every main coding session starts with (../prompt/sets.ts), whatever its model and
+   * `DAWG_PROMPT_SET` say: the command line's `--prompt-set`. Default: `DAWG_PROMPT_SET` in the
+   * environment or the settings' `env`, else the set of the model's profile.
+   */
+  promptSet?: PromptSetId;
   /** Milliseconds since the epoch. Default `Date.now`. */
   clock?: () => number;
   /** Ids for messages, requests, compactions and calls the model left without one. */

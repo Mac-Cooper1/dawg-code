@@ -8,6 +8,7 @@
 import { commandNameOf, type SkillDefinition } from "@dawg/compat";
 import { CommandRegistry } from "../commands/registry.ts";
 import { CommandError, type SlashCommand } from "../commands/types.ts";
+import { leavesOut } from "../prompt/sets.ts";
 import { RuntimeError } from "../runtime/errors.ts";
 import type { SessionSkills } from "./session-skills.ts";
 
@@ -60,9 +61,11 @@ export function skillCommand(skill: SkillDefinition): SlashCommand | null {
       if (!rendered.ok) throw new CommandError(name, rendered.message);
       // `context: fork`: the agent is asked to run it as a subagent (../agents), which gives it
       // the skill's instructions as the task.
-      const text = skill.fork
-        ? forkPromptText(skill, ctx.args, rendered.body)
-        : skills.promptText(skill, ctx.args, rendered.body);
+      // Where the prompt set has no Agent tool, the session's own model follows them instead.
+      const text =
+        skill.fork && !leavesOut(session.promptSet, "Agent")
+          ? forkPromptText(skill, ctx.args, rendered.body)
+          : skills.promptText(skill, ctx.args, rendered.body);
       return {
         kind: "prompt",
         prompt: { content: [{ type: "text", text }] },

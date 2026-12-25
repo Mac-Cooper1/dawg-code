@@ -160,6 +160,13 @@ export const SessionSnapshotSchema = z.object({
    * is offered now. Clients warn with it when that leaves little of the window.
    */
   contextPrefix: ContextPrefixSchema.optional(),
+  /**
+   * Added (0.1.1): what the session started with, sized to its model: "full", or "lean" (fewer
+   * instructions and tools, for a small model). Fixed while the session is open. A string rather
+   * than an enum, so the engine can add a set without a new protocol version: clients show one
+   * they do not know by its name. Absent for a dawg's chats and group chats, which have no set.
+   */
+  promptSet: z.string().min(1).optional(),
 });
 export type SessionSnapshot = z.infer<typeof SessionSnapshotSchema>;
 

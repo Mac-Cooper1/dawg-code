@@ -178,7 +178,9 @@ whose `kind` stays command), and `background` (the
 session's background commands, oldest first), and (round 7) `workflows?`, the latest state of each
 workflow run, when the session has any, and (0.1.1) `contextPrefix?` (`{systemPrompt,
 instructions, tools}`: the estimated tokens every request starts with before any message, which
-the CLI's small-window warning quotes). A turn a skill or custom command started has
+the CLI's small-window warning quotes), and (0.1.1) `promptSet?`, what a coding session started
+with (`full`, or `lean` for a small model; a string, so more may come without a new version; absent
+for a dawg's chat). A turn a skill or custom command started has
 `turn.started.command` set, and its `prompt` is the command as typed; the model was sent its
 expansion.
 

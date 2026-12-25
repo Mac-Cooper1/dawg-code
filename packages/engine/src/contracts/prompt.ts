@@ -5,6 +5,7 @@
  * "Context accounting and compaction".
  */
 import type { ContentPart, PermissionMode, TaskItem } from "@dawg/protocol";
+import type { PromptSetId } from "../prompt/sets.ts";
 import type { Message, SystemMessage, UserMessage } from "./messages.ts";
 import type { ModelClient, ModelUsage, SamplingParams, ToolSchema } from "./model.ts";
 import type { AnyTool } from "./tools.ts";
@@ -202,4 +203,9 @@ export interface ModelProfile {
    * template default is wrong for an agent. Null when none are needed.
    */
   chatTemplateKwargs: Readonly<Record<string, unknown>> | null;
+  /**
+   * What a coding session that opens with this model starts with (../prompt/sets.ts), unless the
+   * person chose a set.
+   */
+  promptSet: PromptSetId;
 }

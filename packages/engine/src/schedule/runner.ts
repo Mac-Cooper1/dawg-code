@@ -89,6 +89,8 @@ export interface ScheduleHost {
   loopPrompt(): Promise<string>;
   /** Whether `/name` is a skill the model may load itself. */
   modelSkill?(name: string): boolean;
+  /** Its file, in a session without the Skill tool (../prompt/sets.ts), where the model reads it. */
+  skillFile?(name: string): string | null;
   /** Review (round 8): the session's permission mode now; absent, "default". */
   mode?(): PermissionMode;
 }
@@ -728,10 +730,7 @@ export class ScheduleRunner {
     if (firing.recurring && firing.last) {
       parts.push("This is its final run: it has reached the 30-day limit for recurring tasks.");
     }
-    const skill = /^\/([A-Za-z0-9][\w:.-]*)/.exec(firing.prompt.trim())?.[1];
-    if (skill !== undefined && this.#host.modelSkill?.(skill) === true) {
-      parts.push(`It names /${skill}: load that skill with the Skill tool and follow it.`);
-    }
+    parts.push(...this.#skillNote(firing.prompt));
     await this.#start({ text: firing.prompt, origin, note: parts.join(" ") });
   }
 
@@ -766,11 +765,20 @@ export class ScheduleRunner {
     if (firing.recurring && firing.last) {
       parts.push("This is its final run: it has reached the 30-day limit for recurring tasks.");
     }
-    const skill = /^\/([A-Za-z0-9][\w:.-]*)/.exec(text.trim())?.[1];
-    if (skill !== undefined && this.#host.modelSkill?.(skill) === true) {
-      parts.push(`It names /${skill}: load that skill with the Skill tool and follow it.`);
-    }
+    parts.push(...this.#skillNote(text));
     return parts.join(" ");
+  }
+
+  /** How to follow the skill a prompt starts with (`/name`), when the model may load it. */
+  #skillNote(prompt: string): string[] {
+    const skill = /^\/([A-Za-z0-9][\w:.-]*)/.exec(prompt.trim())?.[1];
+    if (skill === undefined || this.#host.modelSkill?.(skill) !== true) return [];
+    const file = this.#host.skillFile?.(skill) ?? null;
+    return [
+      file === null
+        ? `It names /${skill}: load that skill with the Skill tool and follow it.`
+        : `It names /${skill}, a skill: read ${file} with Read and follow it.`,
+    ];
   }
 }
 

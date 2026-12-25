@@ -199,6 +199,7 @@ export class Engine {
         ...options.capabilities,
       },
       settingsFlags: options.settingsFlags,
+      ...(options.promptSet === undefined ? {} : { promptSet: options.promptSet }),
       ...(options.callbackHooks === undefined ? {} : { callbackHooks: options.callbackHooks }),
       ...(options.skillNames === undefined ? {} : { skillNames: options.skillNames }),
       ...(options.noSkillShell === true ? { noSkillShell: true } : {}),

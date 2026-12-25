@@ -71,6 +71,7 @@ describe("model profiles", () => {
         "maxOutputTokens",
         "compactionThreshold",
         "parallelToolCalls",
+        "promptSet",
       ]),
     );
   });
@@ -107,6 +108,12 @@ describe("model profiles", () => {
     // sampling, and min_p off as the card asks for llama.cpp.
     expect(getModelProfile("minicpm5").chatTemplateKwargs).toEqual({ enable_thinking: false });
     expect(getModelProfile("minicpm5").sampling).toEqual({ temperature: 0.7, topP: 0.95, minP: 0 });
+  });
+
+  test("only the 4B and 9B models start lean", () => {
+    const lean = listModelProfileIds().filter((id) => getModelProfile(id).promptSet === "lean");
+    expect(lean).toEqual(["qwen3.5", "ornith-1.5"]);
+    expect(DEFAULT_PROFILE.promptSet).toBe("full");
   });
 
   test("hands out copies", () => {

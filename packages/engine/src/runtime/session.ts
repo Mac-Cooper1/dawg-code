@@ -187,6 +187,14 @@ import { readDeniedBy } from "../permissions/index.ts";
 import { AutoVerify } from "../preview/auto-verify.ts";
 import { PREVIEW_TOOL_NAMES, previewElements } from "../preview/tools.ts";
 import { toToolSchema } from "../prompt/assembler.ts";
+import {
+  choosePromptSet,
+  getPromptSet,
+  leavesOut,
+  type PromptSet,
+  type PromptSetId,
+  toolsInSet,
+} from "../prompt/sets.ts";
 import { PullRequestTracker } from "../pull-request/tracker.ts";
 import { trafficOffInSettings } from "../pull-request/traffic.ts";
 import { readInside } from "../sandbox/inside.ts";
@@ -341,6 +349,11 @@ export interface RuntimeInit {
   strictMcpConfig?: boolean;
   /** Set when this session is a subagent of another (../agents): what makes it one. */
   subagent?: SubagentRole;
+  /**
+   * What a main coding session starts with (../prompt/sets.ts): chosen by `start`, and fixed while
+   * the session is open. Absent for a dawg's sessions and subagents, which have no set.
+   */
+  promptSet?: PromptSetId;
   /** A main session's subagents; loaded from its folders when left out. */
   agents?: SubagentManager;
   /** Added (round 5): the output style (../output-styles); read from its folders when left out. */
@@ -522,6 +535,8 @@ export class SessionRuntime {
    * tool list is part of the cached prefix.
    */
   #tools: readonly AnyTool[];
+  /** What a main coding session starts with (../prompt/sets.ts); null in every other session. */
+  readonly #promptSet: PromptSet | null;
   /** The tools calls are run with: the engine's, and Skill when this session offers it. */
   #toolMap: ReadonlyMap<string, AnyTool>;
   /**
@@ -886,7 +901,12 @@ export class SessionRuntime {
         : readThrough(init.instructions, (file) => this.#readConfined(file));
     this.#instructionsText = renderInstructions(init.instructions.files);
     const services = ctx.services();
-    this.#tools = ctx.tools.filter((t) => t.offered === undefined || t.offered(services));
+    this.#promptSet = init.promptSet === undefined ? null : getPromptSet(init.promptSet);
+    const set = this.#promptSet ?? getPromptSet("full");
+    this.#tools = toolsInSet(
+      set,
+      ctx.tools.filter((t) => t.offered === undefined || t.offered(services)),
+    );
     // Round 6: the language servers (../lsp); LSP is offered only when one of them could run.
     this.#lsp = init.languageServers ?? null;
     const lspTool = this.#tools.find((t) => t.name === LSP_TOOL_NAME) ?? null;
@@ -897,7 +917,10 @@ export class SessionRuntime {
     this.#preview =
       init.preview ??
       // Phase 6, milestone 3: none for a dawg: its page would load outside its sandbox.
-      (init.subagent === undefined && init.capabilities.preview === true && this.#confined === null
+      (init.subagent === undefined &&
+      init.capabilities.preview === true &&
+      this.#confined === null &&
+      set.preview
         ? ctx.preview.access(this.id, (fields) => this.#emit("preview.requested", fields))
         : null);
     if (this.#preview === null) {
@@ -909,6 +932,7 @@ export class SessionRuntime {
     }
     // Skills (../skills): the Skill tool when the agent may load one, and their listing.
     this.#skills = init.skills ?? new SessionSkills([], null);
+    if (!set.skills) this.#skills.hideFromModel();
     this.#bindSkills();
     // The sandbox (../sandbox) reads the settings and rules in force at each call.
     this.#bag.get(
@@ -970,7 +994,9 @@ export class SessionRuntime {
         const off =
           workflowsOffByEnvironment(process.env, init.settings.env) ??
           workflowsOff(init.settings.files);
-        const offered = agents.tools.filter((t) => off === null || t.name !== WORKFLOW_TOOL_NAME);
+        const offered = toolsInSet(set, agents.tools).filter(
+          (t) => off === null || t.name !== WORKFLOW_TOOL_NAME,
+        );
         this.#tools = [...this.#tools, ...offered];
         this.#toolMap = new Map([...this.#toolMap, ...offered.map((t) => [t.name, t] as const)]);
         // Round 8: workflows saved or added while it is open reach its clients' command lists.
@@ -1023,7 +1049,7 @@ export class SessionRuntime {
     this.#memoryPrompt =
       this.#memory === null ? "" : (role?.memory?.prompt ?? renderMemoryPrompt(this.#memory));
     // Round 5: an agent the session runs as brings its own memory folder too.
-    const agentMemory = mainAgent?.memory?.prompt ?? "";
+    const agentMemory = set.memory ? (mainAgent?.memory?.prompt ?? "") : "";
     if (agentMemory !== "") {
       this.#memoryPrompt =
         this.#memoryPrompt === "" ? agentMemory : `${this.#memoryPrompt}\n\n${agentMemory}`;
@@ -1108,6 +1134,17 @@ export class SessionRuntime {
   /** Opens a runtime on a writer the engine has prepared. Repairs what a crash left behind. */
   static async start(init: RuntimeInit): Promise<SessionRuntime> {
     const cwd = init.dawg?.home ?? init.writer.snapshot.meta.cwd;
+    const confined = init.dawg !== undefined || init.confinement !== undefined;
+    // What a main coding session starts with, from the model it opens with (../prompt/sets.ts).
+    const chosen =
+      init.subagent !== undefined || confined
+        ? null
+        : choosePromptSet({
+            option: init.ctx.promptSet,
+            environments: [process.env, init.settings.env],
+            profile: init.ctx.profileFor(init.connection.client.endpoint).promptSet,
+          });
+    const set = chosen === null ? null : getPromptSet(chosen.id);
     // Round 5: the plugins in force, read once for the session (../plugins). Their MCP servers
     // join through the MCP manager; their other parts feed the loaders below.
     const plugins =
@@ -1143,7 +1180,9 @@ export class SessionRuntime {
     const memory =
       init.memory !== undefined
         ? init.memory
-        : await SessionRuntime.#loadMemory(init, init.sidecar?.projectDir ?? cwd);
+        : set?.memory === false
+          ? null
+          : await SessionRuntime.#loadMemory(init, init.sidecar?.projectDir ?? cwd);
     const agents =
       init.subagent !== undefined || !init.ctx.subagents
         ? undefined
@@ -1174,7 +1213,6 @@ export class SessionRuntime {
     // Round 5: the output style, for a main session or a fork (a typed subagent has its own
     // instructions in place of dawg's).
     // Phase 6, milestone 20: none for a dawg's, whose folder could name one.
-    const confined = init.dawg !== undefined || init.confinement !== undefined;
     const outputStyle =
       init.outputStyle ??
       (confined ? DEFAULT_SESSION_STYLE : undefined) ??
@@ -1190,9 +1228,12 @@ export class SessionRuntime {
           ).style);
     // Round 6: the project's language servers this session may use (../lsp).
     // Phase 6, milestone 3: none for a dawg: a language server would run in its folders outside
-    // its sandbox.
+    // its sandbox. Nor for a session whose prompt set has no LSP tool: it is as a project with none.
     const languageServers =
-      init.languageServers !== undefined || init.ctx.lsp === undefined || confined
+      init.languageServers !== undefined ||
+      init.ctx.lsp === undefined ||
+      confined ||
+      leavesOut(set, LSP_TOOL_NAME)
         ? (init.languageServers ?? null)
         : await SessionLanguageServers.open(init.ctx.lsp, {
             sessionId,
@@ -1210,6 +1251,7 @@ export class SessionRuntime {
           }).catch(() => null);
     const runtime = new SessionRuntime({
       ...init,
+      ...(set === null ? {} : { promptSet: set.id }),
       ...(plugins === null ? {} : { pluginParts: plugins }),
       languageServers,
       skills,
@@ -1274,7 +1316,12 @@ export class SessionRuntime {
     if ((init.startSource ?? "resume") === "startup" && main !== null) {
       runtime.#initialPrompt = main.initialPrompt;
     }
-    for (const text of [...(init.startNotices ?? []), ...(main?.notes ?? [])]) {
+    const ignored = chosen?.problem ?? null;
+    for (const text of [
+      ...(init.startNotices ?? []),
+      ...(main?.notes ?? []),
+      ...(ignored === null ? [] : [ignored]),
+    ]) {
       runtime.#emit("error", { turnId: null, error: errorInfo("other", text, null, false) });
     }
     return runtime;
@@ -1288,6 +1335,14 @@ export class SessionRuntime {
   /** Phase 6: where the session is kept: with the projects' sessions, or in its dawg's chats. */
   get store(): SessionStore {
     return this.#ctx.store;
+  }
+
+  /**
+   * What the session started with (../prompt/sets.ts); null for a dawg's sessions and subagents. It
+   * stays as it is through a model switch, and is chosen again when the session is next opened.
+   */
+  get promptSet(): PromptSet | null {
+    return this.#promptSet;
   }
 
   /** Added (round 5): the agent the session runs as, by name; null for dawg itself. */
@@ -1760,6 +1815,7 @@ export class SessionRuntime {
         : { workflows: this.#agents?.workflows.list() ?? [] }),
       // 0.1.1: what every request starts with, so a client can warn that a window is small.
       contextPrefix: this.#contextPrefix(),
+      ...(this.#promptSet === null ? {} : { promptSet: this.#promptSet.id }),
     };
   }
 
@@ -5964,6 +6020,9 @@ export class SessionRuntime {
           ),
         loopPrompt: async () => (await readLoopPrompt(this.cwd, this.#ctx.homeDir)).text,
         modelSkill: (name) => this.#skills.find(name)?.modelInvocable === true,
+        // Without the Skill tool, the model reads the skill's file instead.
+        skillFile: (name) =>
+          this.#promptSet?.skills === false ? (this.#skills.find(name)?.path ?? null) : null,
         // Review (round 8): durable tasks keep the mode they were made in and run only in it or
         // a stricter one.
         mode: () => this.#mode,
