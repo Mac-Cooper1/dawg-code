@@ -12,6 +12,10 @@
  *   logLines/logLineBytes  write this much to stderr at start (log rotation)
  *   counterFile      where launch counts are kept across processes
  *   recordFile       write argv, key-file modes and selected env here at start
+ *   failSaves        a slot save leaves half a file and answers 500, as on a full disk
+ *
+ * As b12359 does, a restore refuses a file that is not a slot file (400), and the whole server
+ * aborts on a slot file whose end is missing.
  *
  * Run with: node fake-llama-server.ts <llama-server flags>
  */
@@ -36,6 +40,7 @@ interface FakeModel {
   chatTemplate?: string;
   templateCaps?: Record<string, unknown>;
   content?: string;
+  failSaves?: boolean;
 }
 
 const VALUE_FLAGS = new Set([
@@ -384,6 +389,10 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
     const file = join(slotSavePath, filename);
     if (action === "save") {
       const data = JSON.stringify({ prompt: slotCache[id] ?? "" });
+      if (model.failSaves) {
+        writeFileSync(file, data.slice(0, data.length / 2));
+        return error(res, 500, "Unable to save slot", "server_error");
+      }
       writeFileSync(file, data);
       return json(res, 200, {
         id_slot: id,
@@ -395,9 +404,15 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
     }
     if (action === "restore") {
       let saved: string;
+      let text = "";
       try {
-        saved = (JSON.parse(readFileSync(file, "utf8")) as { prompt: string }).prompt;
+        text = readFileSync(file, "utf8");
+        saved = (JSON.parse(text) as { prompt: string }).prompt;
       } catch {
+        if (text.startsWith('{"prompt":')) {
+          log("llama-context.cpp: GGML_ASSERT(nread <= state_size) failed");
+          process.exit(134);
+        }
         return error(
           res,
           400,

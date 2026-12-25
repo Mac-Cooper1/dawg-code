@@ -1,0 +1,354 @@
+import { createHash, randomBytes } from "node:crypto";
+import { lstat, readdir, rename, unlink, utimes } from "node:fs/promises";
+import { join } from "node:path";
+import { requestJson } from "../endpoint/http.ts";
+import {
+  type CacheTarget,
+  type ModelIdentity,
+  modelIdentityFromFile,
+  restoreSlot,
+  saveSlot,
+  slotCacheKey,
+  slotFileName,
+} from "./cache.ts";
+import { propsSchema } from "./server-info.ts";
+
+/**
+ * Saved starts. Every conversation begins with the same thing: the system message and the tool
+ * definitions, thousands of tokens that a server reads again after each launch. The first time a
+ * start is used it is read alone and the slot is saved to disk; after a later launch the file is
+ * put back into an empty slot in well under a second.
+ *
+ * The rule, before a conversation request goes out on a slot:
+ *
+ * 1. The start's key covers the model file, the chat template, the llama.cpp build and the start.
+ * 2. No file for the key: the start is read alone and saved, and the request reuses what was read.
+ * 3. A file, and nothing has run on the slot since the server started: it is restored.
+ * 4. A file, and the slot has carried a request: nothing. The server's own cache handles a change
+ *    of conversation, and a restore would throw away what the slot holds.
+ *
+ * A start is read alone at most once in a launch, unless the read was stopped: read alone on a
+ * slot that holds its conversation, it would cut that conversation off the slot.
+ *
+ * Files are whole or not there. The pinned build (b12359) refuses a file that is not a slot file,
+ * but aborts, server and all, on one whose end is missing (`GGML_ASSERT(nread <= state_size)`,
+ * seen 2026-12-25). So a slot is saved under a name nobody restores and renamed once the server
+ * says it is done, and a file the server did not survive is deleted like one it refused.
+ */
+
+/** What the saved starts of a folder may take together: 8 GiB, about seven of 10,000 tokens. */
+export const DEFAULT_STARTS_BUDGET_BYTES = 8 * 1024 ** 3;
+
+/** The folder of saved starts under the data root: the server's `--slot-save-path`. */
+export function savedStartsDir(dataRoot: string): string {
+  return join(dataRoot, "runtime", "slots");
+}
+
+/** Saved starts are on unless `DAWG_SAVED_STARTS=0`, a switch for diagnosis. */
+export function savedStartsEnabled(env: NodeJS.ProcessEnv): boolean {
+  return env.DAWG_SAVED_STARTS !== "0";
+}
+
+/** One launch of one server. */
+export interface StartStoreOptions extends Omit<CacheTarget, "timeoutMs"> {
+  budgetBytes?: number;
+  log?: (line: string) => void;
+  /** Milliseconds since the epoch, for the files' times. Default `Date.now`. */
+  clock?: () => number;
+}
+
+export interface StartRequest {
+  slot: number;
+  /**
+   * What the request starts with, in a form that is the same whenever the server renders the
+   * same. Null when that is not worth a file: the slot is only noted as used.
+   */
+  start: string | null;
+  /** Reads the start alone on the slot. Rejects when that failed or `signal` stopped it. */
+  read(): Promise<void>;
+  /**
+   * Stops the read at once, and nothing is saved. A save or a restore under way is waited for:
+   * until it ends, what the server does next on the slot is not the next request.
+   */
+  signal?: AbortSignal;
+  /** Told when the start is being read for the first time, and null once that is over. */
+  onState?(state: "reading" | null): void;
+}
+
+export type StartOutcome = "restored" | "saved" | "none";
+
+export interface StartStore {
+  /** Follows the rule above. Never rejects: what goes wrong is logged, and costs only time. */
+  prepare(request: StartRequest): Promise<StartOutcome>;
+  /** A request went out on a slot without `prepare`, so nothing may be restored into it. */
+  markUsed(slot: number): void;
+}
+
+const PROPS_TIMEOUT_MS = 15_000;
+const SAVED_START = /^[0-9a-f]{64}\.bin$/;
+
+/** A start that a request is reading, saving or restoring now. */
+class Underway {
+  readonly #watchers = new Set<(state: "reading" | null) => void>();
+  #reading = false;
+  #end = () => {};
+  readonly #ended = new Promise<void>((resolve) => {
+    this.#end = resolve;
+  });
+
+  setReading(reading: boolean): void {
+    this.#reading = reading;
+    for (const watcher of this.#watchers) watcher(reading ? "reading" : null);
+  }
+
+  end(): void {
+    this.#end();
+  }
+
+  /** For the request that does the work: told of the read. */
+  watch(onState: StartRequest["onState"]): void {
+    if (onState !== undefined) this.#watchers.add(onState);
+  }
+
+  /** For another request with the same start: resolves when the work ends or `signal` aborts. */
+  async wait({ signal, onState }: StartRequest): Promise<void> {
+    if (this.#reading) onState?.("reading");
+    this.watch(onState);
+    let stop = () => {};
+    const stopped = new Promise<void>((resolve) => {
+      stop = resolve;
+    });
+    signal?.addEventListener("abort", stop, { once: true });
+    try {
+      await Promise.race([this.#ended, stopped]);
+    } finally {
+      signal?.removeEventListener("abort", stop);
+      if (onState !== undefined && this.#watchers.delete(onState) && this.#reading) onState(null);
+    }
+  }
+}
+
+export function createStartStore(options: StartStoreOptions): StartStore {
+  const { slotSaveDir } = options;
+  const target: CacheTarget = {
+    origin: options.origin,
+    apiKey: options.apiKey,
+    totalSlots: options.totalSlots,
+    slotSaveDir,
+    ...(options.fetchImpl === undefined ? {} : { fetchImpl: options.fetchImpl }),
+  };
+  const budgetBytes = options.budgetBytes ?? DEFAULT_STARTS_BUDGET_BYTES;
+  const log = options.log ?? (() => {});
+  const clock = options.clock ?? Date.now;
+
+  /** Slots that have carried a request since the server started. */
+  const used = new Set<number>();
+  /** Starts, by digest, that have a file, and those given up on until the next launch. */
+  const settled = new Map<string, "saved" | "given-up">();
+  const underway = new Map<string, Underway>();
+  /** Set when a slot could not be saved: a full disk would fail the next start's gigabyte too. */
+  let off = false;
+
+  let server: ReturnType<typeof readServer> | undefined;
+
+  /** What the key needs to know of the server, or null when it does not say. */
+  async function readServer(): Promise<{
+    model: ModelIdentity;
+    chatTemplate: string;
+    runtimeBuild: string;
+  } | null> {
+    const props = await requestJson(`${target.origin}/props`, {
+      apiKey: target.apiKey,
+      fetchImpl: target.fetchImpl,
+      timeoutMs: PROPS_TIMEOUT_MS,
+    });
+    if (!props.ok) throw new Error(`reading /props failed: ${props.message}`);
+    const { model_path, chat_template, build_info } = propsSchema.parse(props.data);
+    if (model_path === undefined) return null;
+    return {
+      model: await modelIdentityFromFile(model_path),
+      chatTemplate: chat_template ?? "",
+      runtimeBuild: build_info ?? "",
+    };
+  }
+
+  const pathOf = (key: string) => join(slotSaveDir, slotFileName(key));
+
+  /** Deletes a file, never anything else that has its name. */
+  async function remove(key: string): Promise<void> {
+    try {
+      if ((await lstat(pathOf(key))).isFile()) await unlink(pathOf(key));
+    } catch (error) {
+      if (!isMissing(error)) log(`A saved start could not be deleted: ${messageOf(error)}`);
+    }
+  }
+
+  /** Puts a saved start into a slot. False when there is none any more; a bad one is deleted. */
+  async function restore(slot: number, key: string): Promise<boolean> {
+    const began = performance.now();
+    let problem: string;
+    try {
+      const result = await restoreSlot(target, slot, key);
+      if (result.restored) {
+        await touch(key);
+        log(`Restored a saved start: ${size(result)} in ${since(began)}.`);
+        return true;
+      }
+      if (result.reason === "missing") return false;
+      problem = result.message ?? "refused";
+    } catch (error) {
+      problem = messageOf(error);
+    }
+    log(`A saved start could not be restored, so it is deleted: ${problem}`);
+    await remove(key);
+    return false;
+  }
+
+  async function save(slot: number, key: string): Promise<void> {
+    const began = performance.now();
+    // Named like a start, so that what a crash leaves behind is counted and cleared as one.
+    const unfinished = randomBytes(32).toString("hex");
+    try {
+      const result = await saveSlot(target, slot, unfinished);
+      const written = (await lstat(pathOf(unfinished))).size;
+      if (written < result.bytes) {
+        throw new Error(`${written} of ${result.bytes} bytes were written`);
+      }
+      await rename(pathOf(unfinished), pathOf(key));
+      log(`Saved a start: ${size(result)} in ${since(began)}.`);
+    } catch (error) {
+      off = true;
+      await remove(unfinished);
+      throw new Error(`saving it failed: ${messageOf(error)}`);
+    }
+    await touch(key);
+    await keepWithinBudget(key);
+  }
+
+  /** Marks a file as used now, which is what the budget goes by. */
+  async function touch(key: string): Promise<void> {
+    const now = new Date(clock());
+    await utimes(pathOf(key), now, now).catch(() => {});
+  }
+
+  /** Deletes the starts used longest ago until the rest fit, never the one just saved. */
+  async function keepWithinBudget(justSaved: string): Promise<void> {
+    try {
+      const files: { key: string; bytes: number; usedAt: number }[] = [];
+      for (const name of await readdir(slotSaveDir)) {
+        if (!SAVED_START.test(name)) continue;
+        const info = await lstat(join(slotSaveDir, name)).catch(() => null);
+        if (!info?.isFile()) continue;
+        files.push({ key: name.slice(0, 64), bytes: info.size, usedAt: info.mtimeMs });
+      }
+      files.sort((a, b) => a.usedAt - b.usedAt);
+      let total = files.reduce((sum, file) => sum + file.bytes, 0);
+      for (const file of files) {
+        if (total <= budgetBytes) return;
+        if (file.key === justSaved) continue;
+        await remove(file.key);
+        total -= file.bytes;
+      }
+    } catch (error) {
+      log(`The folder of saved starts could not be looked through: ${messageOf(error)}`);
+    }
+  }
+
+  /** The rule, for a start no other request is working on. */
+  async function follow(request: StartRequest, id: string, work: Underway): Promise<StartOutcome> {
+    const { slot, signal } = request;
+    server ??= readServer().catch((error: unknown) => {
+      log(`Starts are not saved, as the server's details could not be read: ${messageOf(error)}`);
+      return null;
+    });
+    const known = await server;
+    if (known === null) {
+      settled.set(id, "given-up");
+      return "none";
+    }
+    const key = slotCacheKey({ ...known, prefix: request.start as string });
+    const file = await lstat(pathOf(key)).catch((error: unknown) => {
+      if (isMissing(error)) return null;
+      throw error;
+    });
+    if (file !== null && !file.isFile()) throw new Error(`${pathOf(key)} is not a plain file`);
+    if (file !== null) {
+      if (used.has(slot)) {
+        settled.set(id, "saved");
+        return "none";
+      }
+      if (await restore(slot, key)) {
+        settled.set(id, "saved");
+        return "restored";
+      }
+    }
+    if (signal?.aborted) return "none";
+    used.add(slot);
+    work.setReading(true);
+    try {
+      await request.read().catch((error: unknown) => {
+        // Stopped, not failed: the next request with this start reads it.
+        if (!signal?.aborted) throw error;
+      });
+      if (signal?.aborted) return "none";
+      await save(slot, key);
+    } finally {
+      work.setReading(false);
+    }
+    settled.set(id, "saved");
+    return "saved";
+  }
+
+  return {
+    async prepare(request) {
+      const { slot, start, signal } = request;
+      const id = start === null || off ? null : createHash("sha256").update(start).digest("hex");
+      while (id !== null && !signal?.aborted) {
+        const state = settled.get(id);
+        if (state === "given-up" || (state === "saved" && used.has(slot))) break;
+        const others = underway.get(id);
+        if (others !== undefined) {
+          await others.wait(request);
+          continue;
+        }
+        const work = new Underway();
+        work.watch(request.onState);
+        underway.set(id, work);
+        try {
+          const outcome = await follow(request, id, work);
+          // Stopped after a restore: the slot holds a start and no conversation yet.
+          if (!signal?.aborted) used.add(slot);
+          return outcome;
+        } catch (error) {
+          settled.set(id, "given-up");
+          log(`A conversation's start was not saved: ${messageOf(error)}`);
+          break;
+        } finally {
+          underway.delete(id);
+          work.end();
+        }
+      }
+      if (!signal?.aborted) used.add(slot);
+      return "none";
+    },
+    markUsed(slot) {
+      used.add(slot);
+    },
+  };
+}
+
+function isMissing(error: unknown): boolean {
+  return (error as NodeJS.ErrnoException | null)?.code === "ENOENT";
+}
+
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function size({ tokens, bytes }: { tokens: number; bytes: number }): string {
+  return `${tokens} tokens, ${(bytes / 1e6).toFixed(1)} MB`;
+}
+
+function since(began: number): string {
+  return `${Math.round(performance.now() - began)} ms`;
+}

@@ -19,6 +19,7 @@ export interface FakeModelSpec {
   chatTemplate?: string;
   templateCaps?: Record<string, unknown>;
   content?: string;
+  failSaves?: boolean;
 }
 
 export interface FakeRuntime {

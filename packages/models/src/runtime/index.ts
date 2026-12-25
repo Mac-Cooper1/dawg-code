@@ -77,6 +77,16 @@ export {
   type ServerInfo,
 } from "./server-info.ts";
 export {
+  createStartStore,
+  DEFAULT_STARTS_BUDGET_BYTES,
+  type StartOutcome,
+  type StartRequest,
+  type StartStore,
+  type StartStoreOptions,
+  savedStartsDir,
+  savedStartsEnabled,
+} from "./starts.ts";
+export {
   defaultTiming,
   type RuntimeConfig,
   type RuntimeModel,
