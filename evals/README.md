@@ -112,7 +112,7 @@ node evals/runner/src/cli.ts speed --endpoint http://127.0.0.1:8080   # how fast
 
 The CLI reads the repo's `.env` if present (existing environment variables win). `reference` and `noop` need no endpoint, model or proxy.
 
-`run` exits non-zero if a task failed to load or a run ended in `error` (the runner could not run it: setup failed, proxy or agent failed to start, interrupted). A task that the agent simply failed is not an error.
+`run` exits non-zero if a task failed to load or a run ended in `error` (the runner could not run it: setup failed, proxy or agent failed to start, interrupted, or the agent exited with an error before it sent the model anything, as it does for a model name the server does not have). A task that the agent simply failed is not an error.
 
 ### What one run does
 

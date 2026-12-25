@@ -260,6 +260,19 @@ async function runOne(
       row.reason = "aborted";
       return row;
     }
+    // An agent that stopped with an error before it sent the model anything was not tried on
+    // the task: a wrong model name or a refused flag, say. That is the run's fault, so it is an
+    // error and not a fail, or a setup mistake would read as the model scoring nothing.
+    if (
+      proxy &&
+      row.metrics.requests === 0 &&
+      !agent.timedOut &&
+      agent.exitCode !== null &&
+      agent.exitCode !== 0
+    ) {
+      row.reason = `the agent exited with code ${agent.exitCode} before any model request (see agent.stderr.log)`;
+      return row;
+    }
 
     // The diff is taken before check.sh, so files the checker creates do not pollute it.
     try {

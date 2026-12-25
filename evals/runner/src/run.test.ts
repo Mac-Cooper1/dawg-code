@@ -290,4 +290,44 @@ describe("runSuite with the command adapter and a (fake) recording proxy", () =>
     expect(res.rows[0]?.status).toBe("error");
     expect(res.rows[0]?.reason).toMatch(/agent could not start: .*ENOENT/);
   });
+
+  test("an agent that exits with an error before any model request is an error", async () => {
+    const tasks = [loadTask(join(TASKS, "edit-greeting"))];
+    const res = await runSuite(
+      opts({
+        adapter: createAdapter("command", { agentCmd: "bash -c 'exit 3'" }),
+        tasks,
+        model: "m",
+        endpoint: {
+          url: "http://example.invalid/v1",
+          proxyCommand: [process.execPath, FAKE_PROXY],
+        },
+      }),
+    );
+    const row = res.rows[0];
+    expect(row?.status).toBe("error");
+    expect(row?.reason).toBe(
+      "the agent exited with code 3 before any model request (see agent.stderr.log)",
+    );
+    expect(row?.agent_exit_code).toBe(3);
+    // The task was never tried, so its check does not run.
+    expect(row?.check_exit_code).toBeNull();
+  });
+
+  test("an agent that ends cleanly without a model request is still judged by the check", async () => {
+    const tasks = [loadTask(join(TASKS, "edit-greeting"))];
+    const res = await runSuite(
+      opts({
+        adapter: createAdapter("command", { agentCmd: "true" }),
+        tasks,
+        model: "m",
+        endpoint: {
+          url: "http://example.invalid/v1",
+          proxyCommand: [process.execPath, FAKE_PROXY],
+        },
+      }),
+    );
+    expect(res.rows[0]?.status).toBe("fail");
+    expect(res.rows[0]?.metrics.requests).toBe(0);
+  });
 });
