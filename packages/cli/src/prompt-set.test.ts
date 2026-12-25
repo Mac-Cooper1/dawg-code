@@ -47,27 +47,57 @@ const LEAN = [
   "ExitPlanMode",
 ];
 
+// One run of the real command per test: several in one test outlast its time limit on a slow Mac.
 describe("--prompt-set", () => {
-  it("is what suits the model without it, and the set it names with it", async () => {
+  it("is lean for a small catalog model without it, and says so", async () => {
     const small = await run("qwen3.5-4b-q4");
     expect(small.tools).toEqual(LEAN);
     expect(small.system).not.toContain("# Memory");
     expect(small.stderr).toContain("Prompt set: lean");
+  });
 
+  it("gives a small model everything with full", async () => {
     const full = await run("qwen3.5-4b-q4", ["--prompt-set", "full"]);
-    expect(full.tools).toContain("Agent");
+    expect(full.tools).toEqual(expect.arrayContaining([...LEAN, "Agent", "WebFetch"]));
     expect(full.system).toContain("# Memory");
     expect(full.stderr).not.toContain("Prompt set");
+  });
 
+  it("is full for a large model without it", async () => {
     const large = await run("qwen3.8-27b-q4");
-    expect(large.tools).toEqual(full.tools);
+    expect(large.tools).toEqual(expect.arrayContaining([...LEAN, "Agent", "WebFetch"]));
+    expect(large.system).toContain("# Memory");
+    expect(large.stderr).not.toContain("Prompt set");
+  });
+
+  it("gives a large model the short start with lean", async () => {
     expect((await run("qwen3.8-27b-q4", ["--prompt-set", "lean"])).tools).toEqual(LEAN);
   });
 
-  it("comes before DAWG_PROMPT_SET, which auto leaves in force", async () => {
+  it("leaves DAWG_PROMPT_SET in force with auto", async () => {
     const env = { DAWG_PROMPT_SET: "lean" };
     expect((await run("qwen3.8-27b-q4", ["--prompt-set", "auto"], env)).tools).toEqual(LEAN);
+  });
+
+  it("comes before DAWG_PROMPT_SET", async () => {
+    const env = { DAWG_PROMPT_SET: "lean" };
     expect((await run("qwen3.8-27b-q4", ["--prompt-set", "full"], env)).tools).toContain("Agent");
+  });
+
+  it("warns about a DAWG_PROMPT_SET that names no set, and goes by the model", async () => {
+    const mistyped = await run("qwen3.8-27b-q4", [], { DAWG_PROMPT_SET: "leen" });
+    expect(mistyped.tools).toContain("Agent");
+    expect(mistyped.stderr).toContain(
+      'Warning: DAWG_PROMPT_SET was ignored: it is set to "leen", not to one of full, lean, auto.',
+    );
+  });
+
+  it("does not warn when the flag settled the set first", async () => {
+    const settled = await run("qwen3.8-27b-q4", ["--prompt-set", "lean"], {
+      DAWG_PROMPT_SET: "leen",
+    });
+    expect(settled.tools).toEqual(LEAN);
+    expect(settled.stderr).not.toContain("was ignored");
   });
 
   it("refuses a set there is not, with exit 2", async () => {

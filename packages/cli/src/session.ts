@@ -1,5 +1,6 @@
 /** Opening the session a run works in: new, `--continue` or `--resume`. */
 
+import { choosePromptSet } from "@dawg/engine";
 import {
   type Client,
   type DawgChatChoice,
@@ -55,6 +56,21 @@ export function promptSetNotice(snapshot: Pick<SessionSnapshot, "promptSet">): s
   return snapshot.promptSet === "lean"
     ? "Prompt set: lean (fewer instructions and tools, for a small model). --prompt-set full starts with all of them."
     : null;
+}
+
+/**
+ * A warning for a `DAWG_PROMPT_SET` in this process's environment that names no set, or null. The
+ * engine ignores such a value and goes by the model, so without this line a mistyped name would
+ * pass unnoticed. `--prompt-set` settles the set before the environment is looked at, so then
+ * there is nothing to warn about.
+ */
+export function promptSetEnvWarning(
+  env: Readonly<Record<string, string | undefined>>,
+  option: CliOptions["promptSet"],
+): string | null {
+  if (option != null) return null;
+  const { problem } = choosePromptSet({ option: undefined, environments: [env], profile: "full" });
+  return problem === null ? null : `Warning: ${problem}`;
 }
 
 /** A failure the run reports and exits on. */
@@ -177,6 +193,8 @@ export async function openSession(
   }
   const warning = contextWindowWarning(snapshot);
   if (warning !== null) log(warning);
+  const ignored = promptSetEnvWarning(process.env, options.promptSet);
+  if (ignored !== null) log(ignored);
   return snapshot;
 }
 
