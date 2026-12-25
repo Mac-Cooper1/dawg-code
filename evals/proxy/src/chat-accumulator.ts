@@ -144,6 +144,20 @@ export class ChatAccumulator {
   }
 }
 
+/**
+ * What one streamed chunk adds to the reply: `answer` for content or part of a tool call,
+ * `reasoning` for reasoning alone, null for neither (the opening role-only chunk, usage, timings).
+ */
+export function replyPart(chunk: unknown): "reasoning" | "answer" | null {
+  const choice = isRecord(chunk) ? firstChoice(chunk.choices) : null;
+  const delta = choice?.delta;
+  if (!isRecord(delta)) return null;
+  if (typeof delta.content === "string" && delta.content !== "") return "answer";
+  if (Array.isArray(delta.tool_calls) && delta.tool_calls.some(isRecord)) return "answer";
+  if (isRecord(delta.function_call)) return "answer";
+  return reasoningText(delta) === "" ? null : "reasoning";
+}
+
 /** `reasoning_content` (llama-server, DeepSeek, vLLM) or `reasoning` (some other servers). */
 function reasoningText(obj: Record<string, unknown>): string {
   if (typeof obj.reasoning_content === "string") return obj.reasoning_content;

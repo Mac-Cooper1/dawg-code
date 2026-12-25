@@ -13,7 +13,7 @@ import {
   buildMessage,
   translateUpstreamError,
 } from "./anthropic/translate-response.ts";
-import { ChatAccumulator, errorText, isRecord } from "./chat-accumulator.ts";
+import { ChatAccumulator, errorText, isRecord, replyPart } from "./chat-accumulator.ts";
 import {
   clientAuthorization,
   forwardRequestHeaders,
@@ -111,6 +111,8 @@ interface Exchange {
   upstreamPath: string | null;
   upstreamModel: string | null;
   ttfbMs: number | null;
+  firstTokenMs: number | null;
+  firstAnswerMs: number | null;
   usageInjected: boolean;
   controller: AbortController;
   abortCause: AbortCause | null;
@@ -205,6 +207,8 @@ export async function startProxy(options: ProxyOptions): Promise<RunningProxy> {
       upstreamPath: null,
       upstreamModel: null,
       ttfbMs: null,
+      firstTokenMs: null,
+      firstAnswerMs: null,
       usageInjected: false,
       controller: new AbortController(),
       abortCause: null,
@@ -360,7 +364,9 @@ export async function startProxy(options: ProxyOptions): Promise<RunningProxy> {
           if (event.data === "[DONE]") sawDone = true;
           if (event.data === "[DONE]") return;
           const chunk = tryJsonText(event.data);
-          if (chunk !== undefined) acc.applyChunk(chunk);
+          if (chunk === undefined) return;
+          noteReplyStart(ex, chunk);
+          acc.applyChunk(chunk);
         })
       : null;
     const decoder = bodyDecoder(upstreamRes.headers["content-encoding"], (decoded) => {
@@ -579,6 +585,7 @@ export async function startProxy(options: ProxyOptions): Promise<RunningProxy> {
       if (state.upstreamError !== null || event.data === "[DONE]") return;
       const chunk = tryJsonText(event.data);
       if (chunk === undefined) return;
+      noteReplyStart(ex, chunk);
       const err = translator.onChunk(chunk);
       if (err !== null) state.upstreamError = err;
     });
@@ -762,6 +769,16 @@ export async function startProxy(options: ProxyOptions): Promise<RunningProxy> {
     res.end(text);
   }
 
+  /** Notes when the first reply text, and the first of the answer itself, reached the proxy. */
+  function noteReplyStart(ex: Exchange, chunk: unknown) {
+    if (!ex.stream || ex.firstAnswerMs !== null) return;
+    const part = replyPart(chunk);
+    if (part === null) return;
+    const ms = performance.now() - ex.start;
+    ex.firstTokenMs ??= ms;
+    if (part === "answer") ex.firstAnswerMs = ms;
+  }
+
   function applyAccumulator(ex: Exchange, acc: ChatAccumulator, schemas: ToolSchemas) {
     ex.usage = acc.usage;
     ex.timings = acc.timings;
@@ -790,7 +807,9 @@ export async function startProxy(options: ProxyOptions): Promise<RunningProxy> {
       label,
       upstream_path: ex.upstreamPath,
       upstream_model: ex.upstreamModel,
-      ttfb_ms: ex.ttfbMs === null ? null : Math.round(ex.ttfbMs * 10) / 10,
+      ttfb_ms: roundMs(ex.ttfbMs),
+      first_token_ms: roundMs(ex.firstTokenMs),
+      first_answer_ms: roundMs(ex.firstAnswerMs),
       usage_injected: ex.usageInjected,
     };
     if (ex.dump && bodies) {
@@ -859,6 +878,11 @@ export async function startProxy(options: ProxyOptions): Promise<RunningProxy> {
 // -----------------------------------------------------------------------------------------------
 // Module helpers
 // -----------------------------------------------------------------------------------------------
+
+/** To a tenth of a millisecond. */
+function roundMs(ms: number | null): number | null {
+  return ms === null ? null : Math.round(ms * 10) / 10;
+}
 
 function parseUpstream(upstream: string): URL {
   let url: URL;
