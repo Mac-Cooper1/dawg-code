@@ -79,6 +79,7 @@ export {
 export {
   createStartStore,
   DEFAULT_STARTS_BUDGET_BYTES,
+  QUIET_SLOT_MS,
   type StartOutcome,
   type StartRequest,
   type StartStore,

@@ -15,7 +15,11 @@
  *   failSaves        a slot save leaves half a file and answers 500, as on a full disk
  *
  * As b12359 does, a restore refuses a file that is not a slot file (400), and the whole server
- * aborts on a slot file whose end is missing.
+ * aborts on a slot file whose end is missing. Asleep (after `--sleep-idle-seconds`, or at once
+ * after POST /fake/sleep) it wakes for anything but /health, /props and /v1/models, with empty
+ * slots; /props says it sleeps until the model is loaded again (`wakeDelayMs`). /slots gives a
+ * slot an `id_task` once it carried a request since the load.
+ *   wakeDelayMs      loading again after a sleep takes this long (default 0)
  *
  * Run with: node fake-llama-server.ts <llama-server flags>
  */
@@ -41,6 +45,7 @@ interface FakeModel {
   templateCaps?: Record<string, unknown>;
   content?: string;
   failSaves?: boolean;
+  wakeDelayMs?: number;
 }
 
 const VALUE_FLAGS = new Set([
@@ -218,6 +223,34 @@ const modelsTemplate = JSON.parse(
 let loaded = false;
 let lastTask = Date.now();
 const slotCache: string[] = Array.from({ length: nSlots }, () => "");
+/** The last request each slot carried since the model was loaded. */
+const slotTask: (number | undefined)[] = Array.from({ length: nSlots }, () => undefined);
+let tasks = 0;
+let putToSleep = false;
+let waking: Promise<void> | undefined;
+
+function sleeping(): boolean {
+  if (putToSleep || waking) return true;
+  return (
+    flags.has("--sleep-idle-seconds") &&
+    Date.now() - lastTask > Number(flag("--sleep-idle-seconds")) * 1000
+  );
+}
+
+/** Loads the model again when it was unloaded: every slot is empty then. */
+async function wake(): Promise<void> {
+  if (sleeping()) {
+    waking ??= new Promise<void>((resolve) => setTimeout(resolve, model.wakeDelayMs ?? 0)).then(() => {
+      slotCache.fill("");
+      slotTask.fill(undefined);
+      putToSleep = false;
+      lastTask = Date.now();
+      waking = undefined;
+    });
+    await waking;
+  }
+  lastTask = Date.now();
+}
 const modelId = alias ?? modelPath;
 const content = model.content ?? "Hello from the fake server.";
 
@@ -254,6 +287,8 @@ function processPrompt(slot: number, prompt: string, predicted: string) {
   // Like llama-server, at least one prompt token is always evaluated.
   const cacheN = Math.min(common, Math.max(0, prompt.length - 1));
   slotCache[slot] = prompt + predicted;
+  tasks += 1;
+  slotTask[slot] = tasks;
   lastTask = Date.now();
   return {
     cache_n: cacheN,
@@ -278,9 +313,7 @@ function props() {
     chat_template_caps: { ...propsTemplate.chat_template_caps, ...model.templateCaps },
     modalities: { vision: flags.has("--mmproj"), video: false, audio: false },
     build_info: "b12359-fake",
-    is_sleeping:
-      flags.has("--sleep-idle-seconds") &&
-      Date.now() - lastTask > Number(flag("--sleep-idle-seconds")) * 1000,
+    is_sleeping: sleeping(),
   };
 }
 
@@ -321,13 +354,25 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
   if (req.method === "GET" && (path === "/v1/models" || path === "/models")) {
     return json(res, 200, models());
   }
+  if (req.method === "POST" && path === "/fake/sleep") {
+    putToSleep = true;
+    return json(res, 200, {});
+  }
+  await wake();
   if (req.method === "GET" && path === "/slots") {
     return json(
       res,
       200,
-      slotCache.map((c, id) => ({ id, n_ctx: nCtxSlot, is_processing: false, cached: c.length })),
+      slotCache.map((c, id) => ({
+        id,
+        n_ctx: nCtxSlot,
+        is_processing: false,
+        cached: c.length,
+        ...(slotTask[id] === undefined ? {} : { id_task: slotTask[id] }),
+      })),
     );
   }
+  if (req.method === "POST" && path === "/tokenize") return json(res, 200, { tokens: [] });
   if (req.method === "POST" && path === "/v1/chat/completions") {
     const body = await readBody(req);
     const messages = (body.messages ?? []) as { role: string; content: string }[];

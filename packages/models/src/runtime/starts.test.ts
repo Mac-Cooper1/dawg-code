@@ -18,8 +18,10 @@ import {
   makeFakeRuntime,
   waitFor,
 } from "./__fixtures__/fake.ts";
+import { findFreePort } from "./port.ts";
 import {
   createStartStore,
+  QUIET_SLOT_MS,
   type StartRequest,
   type StartStore,
   type StartStoreOptions,
@@ -355,6 +357,228 @@ describe("when something goes wrong", () => {
     expect(await store().prepare(request)).toBe("none");
     expect(request.reads).toBe(0);
     expect(await readFile(elsewhere, "utf8")).toBe("mine");
+  });
+});
+
+/** Requests a store makes of the server, by path. */
+function recording(answer?: (path: string, init?: RequestInit) => Promise<Response> | undefined) {
+  const paths: string[] = [];
+  const fetchImpl: typeof fetch = (input, init) => {
+    const { pathname, search } = new URL(String(input));
+    paths.push(`${pathname}${search}`);
+    return answer?.(pathname + search, init) ?? fetch(input, init);
+  };
+  return { paths, fetchImpl };
+}
+
+/** Never answers, and ends as a request does when its signal aborts. */
+const unanswered = (init?: RequestInit) =>
+  new Promise<Response>((_, reject) => {
+    const { signal } = init ?? {};
+    signal?.addEventListener("abort", () => reject(signal.reason));
+  });
+
+const broken = () => Promise.resolve(new Response("no", { status: 500 }));
+
+describe("after the server's idle unload", () => {
+  const RESTORE = "/slots/0?action=restore";
+  let now: number;
+  const clock = () => now;
+  beforeEach(() => {
+    now = 1_000_000_000_000;
+  });
+
+  /** The server unloads the model, as its own idle time has it do. */
+  async function sleep(): Promise<void> {
+    const endpoint = sup.endpoint;
+    await fetch(`${endpoint?.baseUrl.replace(/\/v1$/, "")}/fake/sleep`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${endpoint?.apiKey}` },
+    });
+    expect(await sup.isSleeping()).toBe(true);
+  }
+  const quiet = () => {
+    now += QUIET_SLOT_MS + 1;
+  };
+
+  test("a saved start is restored into the slot, which is empty again", async () => {
+    await launch();
+    const { paths, fetchImpl } = recording();
+    const s = store({ clock, fetchImpl });
+    expect(await s.prepare(starting("Rex"))).toBe("saved");
+    await cachedFor("Rex");
+    await sleep();
+    quiet();
+    paths.length = 0;
+    const request = starting("Rex");
+    expect(await s.prepare(request)).toBe("restored");
+    expect(request.reads).toBe(0);
+    // Woken before the restore, so that only the short part of the wait cannot be stopped.
+    expect(paths).toEqual(["/props", "/slots", RESTORE]);
+    expect(await cachedFor("Rex")).toBeGreaterThanOrEqual(systemOf("Rex").content.length);
+
+    // And again after the next sleep; in between, the slot is in use.
+    quiet();
+    expect(await s.prepare(starting("Rex"))).toBe("none");
+    await sleep();
+    quiet();
+    expect(await s.prepare(starting("Rex"))).toBe("restored");
+  });
+
+  test("requests that follow each other within 30 seconds ask nothing", async () => {
+    await launch();
+    const { paths, fetchImpl } = recording();
+    const s = store({ clock, fetchImpl });
+    await s.prepare(starting("Rex"));
+    paths.length = 0;
+    for (let i = 0; i < 3; i++) {
+      now += QUIET_SLOT_MS;
+      expect(await s.prepare(starting("Rex"))).toBe("none");
+    }
+    // Sent another way counts as well.
+    now += QUIET_SLOT_MS;
+    s.markUsed(0);
+    now += QUIET_SLOT_MS;
+    expect(await s.prepare(starting("Rex"))).toBe("none");
+    expect(paths).toEqual([]);
+  });
+
+  test("a start that was never saved is read and saved", async () => {
+    await launch();
+    const s = store({ clock });
+    await s.prepare(starting("Rex"));
+    await cachedFor("Rex");
+    await sleep();
+    quiet();
+    const request = starting("Ada");
+    expect(await s.prepare(request)).toBe("saved");
+    expect(request.reads).toBe(1);
+    expect(await files()).toHaveLength(2);
+    expect(await cachedFor("Ada")).toBeGreaterThanOrEqual(systemOf("Ada").content.length);
+  });
+
+  test("awake all the time: a conversation is never restored over", async () => {
+    await launch();
+    const s = store({ clock });
+    await s.prepare(starting("Rex"));
+    await s.prepare(starting("Ada"));
+    await cachedFor("Ada", 0);
+    await cachedFor("Title", 1);
+    quiet();
+    expect(await s.prepare(starting("Rex"))).toBe("none");
+    expect(await cachedFor("Ada")).toBeGreaterThanOrEqual(systemOf("Ada").content.length);
+  });
+
+  test("woken by a request on another slot: the slot is known to be empty", async () => {
+    await launch();
+    const s = store({ clock });
+    await s.prepare(starting("Rex"));
+    await cachedFor("Rex");
+    await sleep();
+    // A title, on the side slot, which no store hears of.
+    await cachedFor("Title", 1);
+    expect(await sup.isSleeping()).toBe(false);
+    quiet();
+    expect(await s.prepare(starting("Rex"))).toBe("restored");
+    expect(await cachedFor("Rex")).toBeGreaterThanOrEqual(systemOf("Rex").content.length);
+  });
+
+  test("when the server does not say for sure, the slot counts as in use", async () => {
+    await launch();
+    await store().prepare(starting("Rex"));
+    /** A store that knows slot 0 is in use, and asks through `answer` after a quiet time. */
+    const asking = async (answer: Parameters<typeof recording>[0]) => {
+      const { fetchImpl } = recording(answer);
+      const s = store({ clock, fetchImpl });
+      s.markUsed(0);
+      quiet();
+      return s.prepare(starting("Rex"));
+    };
+    // Awake, and no slot names a request: a server that names none, or one woken by a count.
+    expect(await asking(undefined)).toBe("none");
+    // Neither can be asked.
+    expect(await asking((path) => (path === "/props" ? broken() : undefined))).toBe("none");
+    expect(await asking((path) => (path === "/slots" ? broken() : undefined))).toBe("none");
+  });
+  test("two requests that arrive together, each on a slot of its own", async () => {
+    await launch({ wakeDelayMs: 100 });
+    const { paths, fetchImpl } = recording();
+    const s = store({ clock, fetchImpl });
+    await s.prepare(starting("Rex", 0));
+    await s.prepare(starting("Ada", 1));
+    await cachedFor("Rex", 0);
+    await cachedFor("Ada", 1);
+    await sleep();
+    quiet();
+    paths.length = 0;
+    const [rex, ada] = [starting("Rex", 0), starting("Ada", 1)];
+    expect(await Promise.all([s.prepare(rex), s.prepare(ada)])).toEqual(["restored", "restored"]);
+    expect([rex.reads, ada.reads]).toEqual([0, 0]);
+    // The second did not take the first's look at the server for its own.
+    expect(paths.filter((path) => path === "/props")).toHaveLength(2);
+    // The same start on both: one after the other.
+    await sleep();
+    quiet();
+    const both = [s.prepare(starting("Rex", 0)), s.prepare(starting("Rex", 1))];
+    expect(await Promise.all(both)).toEqual(["restored", "restored"]);
+  });
+
+  test("a stop while the model loads again is not kept waiting", async () => {
+    await launch();
+    const asked = gate();
+    let hold = true;
+    const { paths, fetchImpl } = recording((path, init) => {
+      if (path !== "/slots" || !hold) return undefined;
+      asked.open();
+      return unanswered(init);
+    });
+    const s = store({ clock, fetchImpl });
+    await s.prepare(starting("Rex"));
+    await sleep();
+    quiet();
+    const stop = new AbortController();
+    const stopped = s.prepare(starting("Rex", 0, { signal: stop.signal }));
+    await asked.opened;
+    stop.abort();
+    expect(await stopped).toBe("none");
+    expect(paths).not.toContain(RESTORE);
+    // The slot was not used, and the next request gets the start.
+    hold = false;
+    expect(await s.prepare(starting("Rex"))).toBe("restored");
+  });
+});
+
+describe("a restore that fails for another reason than the file", () => {
+  test.each([
+    ["takes too long", (init?: RequestInit) => unanswered(init), /no response from/],
+    [
+      "finds no server",
+      async () => fetch(`http://127.0.0.1:${await findFreePort("127.0.0.1")}/`),
+      /ECONNREFUSED/,
+    ],
+    [
+      "is answered with a server error",
+      () => Promise.resolve(Response.json({ error: { message: "Busy" } }, { status: 503 })),
+      /Busy/,
+    ],
+  ])("one that %s keeps the file, and the request goes out", async (_what, answer, problem) => {
+    await launch();
+    await store().prepare(starting("Rex"));
+    const file = await onlyFile();
+    const { fetchImpl } = recording((path, init) =>
+      path.endsWith("action=restore") ? answer(init) : undefined,
+    );
+    const s = store({ fetchImpl, timeoutMs: 50 });
+    const request = starting("Rex");
+    expect(await s.prepare(request)).toBe("none");
+    // Not read alone either: the restore may still complete, and the request reads it all.
+    expect(request.reads).toBe(0);
+    expect(await onlyFile()).toBe(file);
+    expect(logs.at(-1)).toMatch(/^A saved start was not restored; it is kept for the next time: /);
+    expect(logs.at(-1)).toMatch(problem);
+    // The slot counts as in use from here, and the file serves the next launch.
+    expect(await s.prepare(starting("Rex"))).toBe("none");
+    expect(await store().prepare(starting("Rex"))).toBe("restored");
   });
 });
 

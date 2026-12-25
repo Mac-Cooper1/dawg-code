@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { lstat, open, readdir, rename, unlink, utimes } from "node:fs/promises";
 import { join } from "node:path";
+import { z } from "zod";
 import { requestJson } from "../endpoint/http.ts";
 import {
   type CacheTarget,
@@ -23,9 +24,13 @@ import { propsSchema } from "./server-info.ts";
  *
  * 1. The start's key covers the model file, the chat template, the llama.cpp build and the start.
  * 2. No file for the key: the start is read alone and saved, and the request reuses what was read.
- * 3. A file, and nothing has run on the slot since the server started: it is restored.
+ * 3. A file, and nothing has run on the slot since the server loaded the model: it is restored.
  * 4. A file, and the slot has carried a request: nothing. The server's own cache handles a change
  *    of conversation, and a restore would throw away what the slot holds.
+ *
+ * The model is loaded at launch, and again after the server's own idle unload
+ * (`--sleep-idle-seconds`), which empties every slot. So after a quiet time on a slot the server
+ * is asked first (`noticeUnload`).
  *
  * A start is read alone at most once in a launch, unless the read was stopped: read alone on a
  * slot that holds its conversation, it would cut that conversation off the slot.
@@ -50,11 +55,11 @@ export function savedStartsEnabled(env: NodeJS.ProcessEnv): boolean {
   return env.DAWG_SAVED_STARTS !== "0";
 }
 
-/** One launch of one server. */
-export interface StartStoreOptions extends Omit<CacheTarget, "timeoutMs"> {
+/** One launch of one server. `timeoutMs` is for one save or restore. */
+export interface StartStoreOptions extends CacheTarget {
   budgetBytes?: number;
   log?: (line: string) => void;
-  /** Milliseconds since the epoch, for the files' times. Default `Date.now`. */
+  /** Milliseconds since the epoch, for the files' times and quiet times. Default `Date.now`. */
   clock?: () => number;
 }
 
@@ -85,8 +90,19 @@ export interface StartStore {
   markUsed(slot: number): void;
 }
 
+/**
+ * With nothing sent on a slot for this long, the server may have unloaded the model since. The
+ * app's idle time is in whole minutes, so requests closer together need not ask.
+ */
+export const QUIET_SLOT_MS = 30_000;
+
 const PROPS_TIMEOUT_MS = 15_000;
+/** Loading a large model again from a slow disk takes minutes; the request waits for it anyway. */
+const WAKE_TIMEOUT_MS = 4 * 60_000;
 const SAVED_START = /^[0-9a-f]{64}\.bin$/;
+
+/** `GET /slots`: on b12359 a slot has an `id_task` once it carried a request since the load. */
+const slotsSchema = z.array(z.object({ id: z.number(), id_task: z.number().optional() }).loose());
 
 /** A start that a request is reading, saving or restoring now. */
 class Underway {
@@ -137,18 +153,62 @@ export function createStartStore(options: StartStoreOptions): StartStore {
     totalSlots: options.totalSlots,
     slotSaveDir,
     ...(options.fetchImpl === undefined ? {} : { fetchImpl: options.fetchImpl }),
+    ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
   };
   const budgetBytes = options.budgetBytes ?? DEFAULT_STARTS_BUDGET_BYTES;
   const log = options.log ?? (() => {});
   const clock = options.clock ?? Date.now;
 
-  /** Slots that have carried a request since the server started. */
+  /** Slots that have carried a request since the server loaded the model. */
   const used = new Set<number>();
+  /** When each slot was last known to be in use, and when this store was made. */
+  const lastUse = new Map<number, number>();
+  const made = clock();
+  const markUsed = (slot: number) => {
+    used.add(slot);
+    lastUse.set(slot, clock());
+  };
   /** Starts, by digest, that have a file, and those given up on until the next launch. */
   const settled = new Map<string, "saved" | "given-up">();
   const underway = new Map<string, Underway>();
   /** Set when a slot could not be saved: a full disk would fail the next start's gigabyte too. */
   let off = false;
+
+  const ask = (path: string, timeoutMs: number, signal?: AbortSignal) =>
+    requestJson(`${target.origin}${path}`, {
+      apiKey: target.apiKey,
+      fetchImpl: target.fetchImpl,
+      timeoutMs,
+      ...(signal === undefined ? {} : { signal }),
+    });
+
+  /**
+   * After a quiet time on a slot, finds out whether the model was unloaded since, and with it what
+   * the slot held. It looks at this request's own slot only: no other request can be on its way
+   * there, while one on another slot may be waiting for the model to load. When the server does
+   * not say, the slot counts as in use, which costs a read and never a conversation.
+   */
+  async function noticeUnload(slot: number, signal: AbortSignal | undefined): Promise<void> {
+    if (clock() - (lastUse.get(slot) ?? made) <= QUIET_SLOT_MS) return;
+    // Asking this neither wakes the server nor keeps it awake. It says "asleep" until the model is
+    // loaded again, too.
+    const props = await ask("/props", PROPS_TIMEOUT_MS, signal);
+    if (!props.ok) return;
+    const asleep = (props.data as { is_sleeping?: unknown } | undefined)?.is_sleeping === true;
+    if (asleep) used.delete(slot);
+    // This wakes it and changes no slot. The request would wait for the model all the same, but a
+    // wait here can be stopped, and one for a restore cannot.
+    const answer = await ask("/slots", WAKE_TIMEOUT_MS, signal);
+    const slots = answer.ok ? slotsSchema.safeParse(answer.data).data : undefined;
+    // Awake, perhaps because a request on another slot woke it: this one is empty if it names no
+    // request while another does, which shows that this server names them.
+    if (
+      slots?.some((s) => s.id_task !== undefined) &&
+      slots.some((s) => s.id === slot && s.id_task === undefined)
+    ) {
+      used.delete(slot);
+    }
+  }
 
   let server: ReturnType<typeof readServer> | undefined;
 
@@ -158,11 +218,7 @@ export function createStartStore(options: StartStoreOptions): StartStore {
     chatTemplate: string;
     runtimeBuild: string;
   } | null> {
-    const props = await requestJson(`${target.origin}/props`, {
-      apiKey: target.apiKey,
-      fetchImpl: target.fetchImpl,
-      timeoutMs: PROPS_TIMEOUT_MS,
-    });
+    const props = await ask("/props", PROPS_TIMEOUT_MS);
     if (!props.ok) throw new Error(`reading /props failed: ${props.message}`);
     const { model_path, chat_template, build_info } = propsSchema.parse(props.data);
     if (model_path === undefined) return null;
@@ -184,8 +240,11 @@ export function createStartStore(options: StartStoreOptions): StartStore {
     }
   }
 
-  /** Puts a saved start into a slot. False when there is none any more; a bad one is deleted. */
-  async function restore(slot: number, key: string): Promise<boolean> {
+  /**
+   * Puts a saved start into a slot. "gone" when there is no file any more: a bad one is deleted.
+   * "kept" when it was not restored for a reason that is not the file's.
+   */
+  async function restore(slot: number, key: string): Promise<"restored" | "gone" | "kept"> {
     const began = performance.now();
     let problem: string;
     try {
@@ -193,16 +252,20 @@ export function createStartStore(options: StartStoreOptions): StartStore {
       if (result.restored) {
         await touch(key);
         log(`Restored a saved start: ${size(result)} in ${since(began)}.`);
-        return true;
+        return "restored";
       }
-      if (result.reason === "missing") return false;
-      problem = result.message ?? "refused";
+      if (result.reason === "missing") return "gone";
+      problem = result.message ?? result.reason;
+      if (result.reason !== "timeout") {
+        log(`A saved start could not be restored, so it is deleted: ${problem}`);
+        await remove(key);
+        return "gone";
+      }
     } catch (error) {
       problem = messageOf(error);
     }
-    log(`A saved start could not be restored, so it is deleted: ${problem}`);
-    await remove(key);
-    return false;
+    log(`A saved start was not restored; it is kept for the next time: ${problem}`);
+    return "kept";
   }
 
   async function save(slot: number, key: string): Promise<void> {
@@ -284,13 +347,14 @@ export function createStartStore(options: StartStoreOptions): StartStore {
         settled.set(id, "saved");
         return "none";
       }
-      if (await restore(slot, key)) {
+      const outcome = await restore(slot, key);
+      if (outcome !== "gone") {
         settled.set(id, "saved");
-        return "restored";
+        return outcome === "restored" ? "restored" : "none";
       }
     }
     if (signal?.aborted) return "none";
-    used.add(slot);
+    markUsed(slot);
     work.setReading(true);
     try {
       await request.read().catch((error: unknown) => {
@@ -310,6 +374,7 @@ export function createStartStore(options: StartStoreOptions): StartStore {
     async prepare(request) {
       const { slot, start, signal } = request;
       const id = start === null || off ? null : createHash("sha256").update(start).digest("hex");
+      if (id !== null && settled.get(id) !== "given-up") await noticeUnload(slot, signal);
       while (id !== null && !signal?.aborted) {
         const state = settled.get(id);
         if (state === "given-up" || (state === "saved" && used.has(slot))) break;
@@ -324,7 +389,7 @@ export function createStartStore(options: StartStoreOptions): StartStore {
         try {
           const outcome = await follow(request, id, work);
           // Stopped after a restore: the slot holds a start and no conversation yet.
-          if (!signal?.aborted) used.add(slot);
+          if (!signal?.aborted) markUsed(slot);
           return outcome;
         } catch (error) {
           settled.set(id, "given-up");
@@ -335,12 +400,10 @@ export function createStartStore(options: StartStoreOptions): StartStore {
           work.end();
         }
       }
-      if (!signal?.aborted) used.add(slot);
+      if (!signal?.aborted) markUsed(slot);
       return "none";
     },
-    markUsed(slot) {
-      used.add(slot);
-    },
+    markUsed,
   };
 }
 

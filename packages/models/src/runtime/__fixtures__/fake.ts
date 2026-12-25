@@ -20,6 +20,7 @@ export interface FakeModelSpec {
   templateCaps?: Record<string, unknown>;
   content?: string;
   failSaves?: boolean;
+  wakeDelayMs?: number;
 }
 
 export interface FakeRuntime {
