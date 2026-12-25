@@ -168,6 +168,7 @@ import {
 } from "../model/background.ts";
 import { limitWithoutWaits, type TimeLimit } from "../model/deadline.ts";
 import { scheduledClient } from "../model/slots.ts";
+import { savedStartClient } from "../model/starts.ts";
 import {
   DEFAULT_SESSION_STYLE,
   loadSessionStyle,
@@ -640,6 +641,9 @@ export class SessionRuntime {
   /** The running request's place in line for the model (1 = next); null when not waiting. */
   #queuePosition: number | null = null;
   #statusQueuePosition: number | null = null;
+  /** The running request's start is being read for the first time (../model/starts.ts). */
+  #readingStart = false;
+  #statusReadingStart = false;
   #busy: Busy | null = null;
   #pending = new Map<string, PendingEntry>();
   /** A turn brought back waiting on the person, until it is over. */
@@ -3669,7 +3673,13 @@ export class SessionRuntime {
   #useConnection(connection: ModelConnection): void {
     const pool = connection.pool;
     // Round 9 (review): every request's time is measured where it is sent (./work.ts).
-    const sent = timedClient(connection.client, this.#work);
+    const timedMain = timedClient(connection.client, this.#work);
+    // What a request starts with is read, or put back from disk, on the slot it was given.
+    const { starts } = connection;
+    const sent =
+      starts === undefined
+        ? timedMain
+        : savedStartClient(timedMain, starts, { onReading: (now) => this.#readsStart(now) });
     const gates = this.#ctx.gates;
     const onQueue = (position: number | null) => this.#queued(position);
     const waits = this.#role?.waits;
@@ -3715,6 +3725,13 @@ export class SessionRuntime {
     this.#queuePosition = position;
     // An interrupted wait: the turn ends next, and its status says so.
     if (position === null && this.#busy?.controller.signal.aborted === true) return;
+    this.#refreshStatus();
+  }
+
+  #readsStart(reading: boolean): void {
+    this.#readingStart = reading;
+    // As above: an interrupted read says nothing more.
+    if (!reading && this.#busy?.controller.signal.aborted === true) return;
     this.#refreshStatus();
   }
 
@@ -3842,6 +3859,7 @@ export class SessionRuntime {
     let waitingOn: PendingRequest["kind"] | null = null;
     let message: string | null = null;
     let queuePosition: number | null = null;
+    let readingStart = false;
     const first = this.#pending.values().next().value as PendingEntry | undefined;
     if (first !== undefined) {
       status = "waiting";
@@ -3857,22 +3875,26 @@ export class SessionRuntime {
     } else if (this.#busy !== null) {
       status = "working";
       queuePosition = this.#queuePosition;
+      readingStart = this.#readingStart;
       message =
         queuePosition !== null
           ? "Waiting for the model"
-          : this.#busy.kind === "compaction"
-            ? "Compacting the conversation"
-            : "Working";
+          : readingStart
+            ? "Reading its instructions for the first time. Later chats start sooner."
+            : this.#busy.kind === "compaction"
+              ? "Compacting the conversation"
+              : "Working";
     } else {
       status = this.#lastTurnFailed ? "error" : "idle";
       message = this.#lastTurnFailed ? (this.#lastOutcome?.error?.message ?? null) : null;
     }
     const key = `${status}/${waitingOn ?? ""}/${queuePosition ?? ""}`;
     const last = `${this.#status}/${this.#waitingOn ?? ""}/${this.#statusQueuePosition ?? ""}`;
-    if (key === last) return;
+    if (key === last && readingStart === this.#statusReadingStart) return;
     this.#status = status;
     this.#waitingOn = waitingOn;
     this.#statusQueuePosition = queuePosition;
+    this.#statusReadingStart = readingStart;
     this.#emit("session.status", { status, waitingOn, message, queuePosition });
   }
 

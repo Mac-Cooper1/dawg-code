@@ -37,3 +37,10 @@ export {
   scheduledClient,
 } from "./slots.ts";
 export { type SseEvent, SseParser } from "./sse.ts";
+export {
+  MIN_START_CHARS,
+  type SavedStartOptions,
+  type SavedStarts,
+  type StartRequest,
+  savedStartClient,
+} from "./starts.ts";
