@@ -1043,7 +1043,7 @@ Left:
 
 #### Milestone 11: slots and parked caches
 
-**Built 2026-12-25: a conversation's start.** The system message and tool definitions are saved to disk the first time they are read, and restored into a slot nothing has run on since the server started (`docs/specs/phase-2-engine-core.md`, "Saved starts"). A dawg's prefix is a start like any other. **Still open: a change of conversation on a slot**, which is parked caches: saving what a slot holds before another conversation takes it, and restoring over a slot in use. Until then the second conversation after a launch reads its start even when it has a file.
+**Built 2026-12-25: a conversation's start.** The system message and tool definitions are saved to disk the first time they are read, and restored into a slot nothing has run on since the server loaded the model (`docs/specs/phase-2-engine-core.md`, "Saved starts"). A dawg's prefix is a start like any other. **Still open: a change of conversation on a slot**, which is parked caches: saving what a slot holds before another conversation takes it, and restoring over a slot in use. Until then the second conversation after a launch reads its start even when it has a file.
 
 The rest is not built yet. These numbers are for its design, from a Mac mini (M4, 16 GB, Qwen3.8 27B at 2 bits; `docs/measurements/mac-mini`). It is not the reference Mac: the times are that machine's, and only the order between them carries over.
 
