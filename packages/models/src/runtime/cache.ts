@@ -202,8 +202,15 @@ export type SlotRestoreResult =
       restored: false;
       slot: number;
       key: string;
-      /** "missing": no file for this key. "rejected": the server would not load it. */
-      reason: "missing" | "rejected";
+      /**
+       * - "missing": no file for this key.
+       * - "rejected": the server would not load it.
+       * - "died": the connection broke before an answer. The pinned build aborts on a file whose
+       *   end is missing, so the file is suspect.
+       * - "timeout": no answer in time. That says nothing about the file, and the restore may
+       *   still complete.
+       */
+      reason: "missing" | "rejected" | "died" | "timeout";
       message?: string;
     };
 
@@ -232,6 +239,13 @@ export async function restoreSlot(
   if (!result.ok) {
     if (result.status === 400) {
       return { restored: false, slot, key, reason: "rejected", message: result.message };
+    }
+    if (result.reason === "timeout") {
+      return { restored: false, slot, key, reason: "timeout", message: result.message };
+    }
+    // Both are "unreachable", but a server that was not there never saw the file.
+    if (result.reason === "unreachable" && !result.message.includes("ECONNREFUSED")) {
+      return { restored: false, slot, key, reason: "died", message: result.message };
     }
     throw new RuntimeError("bad-response", `restoring slot ${slot} failed: ${result.message}`);
   }

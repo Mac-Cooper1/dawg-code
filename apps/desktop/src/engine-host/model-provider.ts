@@ -24,6 +24,11 @@
  *   so a helper that starts later, restarts on another port or is turned off is followed. A helper
  *   that does not answer is given up on for that request (the main model answers it, and the log
  *   says so), and the next request asks main where things are.
+ * - Conversations on the bundled runtime have their start saved to disk and put back after a
+ *   launch (`createStartStore` in @dawg/models). There is one store for each launch of the server,
+ *   for the host's life. A launch is known by its address and key, which are new each time, and
+ *   not by the grant's `generation`: that also grows when only the helper model became ready, and
+ *   a store that forgot which slots are in use could restore over a conversation.
  */
 import {
   createModelClient,
@@ -35,12 +40,13 @@ import {
   type ModelRequest,
   type ModelStreamEvent,
   RuntimeError,
+  type SavedStarts,
   type SideRoute,
   type SlotPool,
   SlotScheduler,
   sideClient,
 } from "@dawg/engine";
-import type { Endpoint } from "@dawg/models";
+import { createStartStore, type Endpoint, type StartStore } from "@dawg/models";
 import type {
   HelperGrant,
   HostToMain,
@@ -62,6 +68,13 @@ export interface ParentModelProviderOptions {
   log?(message: string): void;
   /** For tests. Default `createModelClient`. */
   createClient?(endpoint: Endpoint): ModelClient;
+  /**
+   * The folder main gives the bundled runtime for saved slots (`savedStartsDir`). Without it no
+   * conversation's start is saved or restored.
+   */
+  slotSaveDir?: string;
+  /** For tests. Default `createStartStore`. */
+  createStore?: typeof createStartStore;
   /** For tests: how long the helper may take to start answering. Default 60 s. */
   helperFirstEventTimeoutMs?: number;
 }
@@ -152,6 +165,8 @@ export function createParentModelProvider(
   let mainSide: SlotScheduler | null = null;
   let helperSide: SlotScheduler | null = null;
   let warnedSlots = false;
+  /** The saved starts of each launch of the bundled runtime, by its address and key. */
+  const stores = new Map<string, StartStore>();
   let epoch = 0;
   let newest = 0;
   let nextRequest = 1;
@@ -334,6 +349,42 @@ export function createParentModelProvider(
     return pools;
   }
 
+  /** The saved starts of the server a grant names; null for one that is not the bundled runtime. */
+  function storeFor({ endpoint, slots }: ModelGrant): StartStore | null {
+    const { slotSaveDir } = options;
+    if (slotSaveDir === undefined || slots === undefined || !endpoint.capabilities.cacheControl) {
+      return null;
+    }
+    const launch = `${endpoint.baseUrl} ${endpoint.apiKey ?? ""}`;
+    let store = stores.get(launch);
+    if (store === undefined) {
+      store = (options.createStore ?? createStartStore)({
+        origin: endpoint.baseUrl.replace(/\/v1\/?$/, ""),
+        apiKey: endpoint.apiKey ?? "",
+        totalSlots: Math.max(...slots.conversation, ...slots.utility) + 1,
+        slotSaveDir,
+        log,
+      });
+      stores.set(launch, store);
+    }
+    return store;
+  }
+
+  /** What a session's requests ask before they go out: the starts of the server they will reach. */
+  function startsFor(modelId: string): SavedStarts {
+    return {
+      async prepare(request) {
+        let entry: Held;
+        try {
+          entry = await obtain(modelId, request.signal);
+        } catch (error) {
+          throw toModelError(error);
+        }
+        return (await storeFor(entry.grant)?.prepare(request)) ?? "none";
+      },
+    };
+  }
+
   /** The client a session holds for a model: it finds the model's current grant per request. */
   function clientFor(modelId: string): ModelClient {
     const existing = clients.get(modelId);
@@ -369,6 +420,8 @@ export function createParentModelProvider(
     } catch (error) {
       throw toModelError(error);
     }
+    // The server may have been started again since the request's start was prepared.
+    if (request.slot !== undefined) storeFor(entry.grant)?.markUsed(request.slot);
     yield* streamHeld(entry, request);
   }
 
@@ -406,6 +459,7 @@ export function createParentModelProvider(
       const utility = { client: sideClientFor(entry.grant.modelId) };
       const connection: ModelConnection =
         shared === null ? { client, utility } : { client, pool: shared.conversation, utility };
+      if (storeFor(entry.grant) !== null) connection.starts = startsFor(entry.grant.modelId);
       return connection;
     },
 

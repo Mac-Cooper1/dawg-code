@@ -25,6 +25,7 @@ import { describeExit, type ExitInfo, RuntimeCrashLoopError, RuntimeError } from
 import { LineSplitter, RotatingLog } from "./log.ts";
 import { findFreePort, isBindFailure } from "./port.ts";
 import { bundledEndpoint, parseServerInfo, type ServerInfo } from "./server-info.ts";
+import { createStartStore, type StartStore } from "./starts.ts";
 import { type WatchdogMessage, watchdogEntry } from "./watchdog-protocol.ts";
 
 export type RuntimeState = "stopped" | "starting" | "ready" | "crashed";
@@ -153,6 +154,8 @@ interface Launch {
   /** Resolves once llama-server's pid is known. */
   spawned: Promise<void>;
   terminating?: Promise<void>;
+  /** The saved starts, as this launch may use them (see `startStore`). */
+  starts?: StartStore;
 }
 
 interface Run {
@@ -355,6 +358,20 @@ export class RuntimeSupervisor extends EventEmitter<SupervisorEvents> {
 
   async eraseSlot(slot: number): Promise<void> {
     return eraseSlot(this.cacheTarget(), slot);
+  }
+
+  /**
+   * The saved starts of conversations (./starts.ts) for the running launch. Another launch has
+   * another store, since its slots are empty again: ask for it each time.
+   */
+  startStore(): StartStore {
+    const target = this.cacheTarget();
+    const launch = this.launch as Launch;
+    launch.starts ??= createStartStore({
+      ...target,
+      log: (line) => this.log.writeLine(`[dawg] launch ${launch.id}: ${line}`),
+    });
+    return launch.starts;
   }
 
   /** The cache key for `prefix` with the running model, template and build. */

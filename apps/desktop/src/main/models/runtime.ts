@@ -21,6 +21,7 @@ import {
   type RuntimeState,
   RuntimeSupervisor,
   resolveRuntimeBinary,
+  savedStartsDir,
   twoSlotLayout,
   UTILITY_CONTEXT_RESERVE,
 } from "@dawg/models";
@@ -255,7 +256,8 @@ export function bundledRuntimeFactory(options: BundledRuntimeOptions): CreateRun
           : { idleUnloadSeconds: launch.idleUnloadSeconds }),
       },
       paths: {
-        slotSaveDir: path.join(options.dataRoot, "runtime", "slots"),
+        // The engine host looks after the files in it (engine-host/model-provider.ts).
+        slotSaveDir: savedStartsDir(options.dataRoot),
         logDir: path.join(options.dataRoot, "logs"),
       },
       ...watchdog,

@@ -136,7 +136,23 @@ Rules:
 - Later facts (the date rolled over, a file changed on disk, the mode changed) are **appended** as short system-note messages, never edited into earlier text.
 - History is never rewritten except by compaction.
 - A test asserts that two consecutive requests in a session share an identical prefix up to the previous request's end.
-- At session start the engine asks the supervisor to warm segments 1–3, and to restore a saved cache when one matches.
+- The start of a conversation (segments 1–3, as the server renders them) is saved to disk and restored after a launch. Built 2026-12-25; see "Saved starts" below.
+
+**Saved starts** (built 2026-12-25; models `runtime/starts.ts`, engine `model/starts.ts`). Before a conversation request goes out on a slot of the bundled runtime:
+
+1. The start's key is worked out: the model file, the chat template, the llama.cpp build, and the start itself with the settings a template may render (tool choice, reasoning effort, parallel tool calls, template options). Sampling, the output limit and grammars are not in it.
+2. **No file for the key:** the start is sent alone, for one token, and the slot is saved. The request then reuses what was read. The session's status says that its instructions are being read for the first time.
+3. **A file, and nothing has run on the slot since the server loaded the model:** it is restored.
+4. **A file, but the slot has carried a request:** nothing is done. The server's own cache handles a change of conversation, and a restore would throw away what the slot holds.
+
+- Each launch of the server has a store of its own, which remembers the slots in use. Two sessions that need one unsaved start read it once. After its first request on a slot a session costs a lookup in memory.
+- Nothing here fails a request that the server survives: a problem is logged, and the request goes out as it is. An abort, or a foreground request, stops the read, and nothing is saved.
+- **A cut-off file ends the server.** b12359 refuses a file that is not a slot file, but aborts on one whose end is missing. So a slot is saved under another name, flushed, and renamed when it is whole; a file the server refused or did not survive is deleted. One whose restore only took too long is kept, and the request goes out without it: the file is not at fault, and the restore may still complete.
+- **Templates that need a user message** (they refuse a system message alone, or render it inside the first user message) get the shortest one there is after the start.
+- **The budget:** the files, in `<data root>/runtime/slots`, are kept within 8 GiB together (`DEFAULT_STARTS_BUDGET_BYTES`). After a save the least recently used go first, never the one just saved.
+- Starts under 8,000 characters are not saved. `DAWG_SAVED_STARTS=0` turns all of it off, for diagnosis.
+- **The server's idle unload** (`--sleep-idle-seconds`) empties the slots without a new launch, so after 30 quiet seconds on a slot the store asks `/props` whether the server sleeps, and `/slots` whether a request on another slot woke it, and then restores the start.
+- A saved start holds the text of the person's instruction files and memory index, since they are part of the system message.
 
 All prompt text is written for this project. Each instruction must earn its place on the eval suite.
 
