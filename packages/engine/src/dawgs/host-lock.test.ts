@@ -4,7 +4,7 @@
  * look on a timer is needed), and at the next look when its holder died without letting go.
  */
 import { type ChildProcess, spawn } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, unlinkSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, readFile, rm, unlink, writeFile } from "node:fs/promises";
 import { hostname, tmpdir } from "node:os";
 import path from "node:path";
@@ -122,6 +122,24 @@ describe("the host lock", () => {
     child.stdin?.write("go\n");
     await said(child, "let go");
     await now;
+    expect(app.held).toBe(true);
+    expect(await app.stillHeld()).toBe(true);
+  });
+
+  it("is taken over when its holder lets go just as the watch starts", async () => {
+    const holder = lockFor("terminal");
+    expect((await holder.take()).taken).toBe(true);
+    // A minute between looks: only the look that follows the start of the watch can notice.
+    const app = lockFor("app", 60_000);
+    expect((await app.take()).taken).toBe(false);
+    const now = taken(app);
+    // Gone in the same turn as the watch started, which the system never tells of.
+    unlinkSync(app.file);
+    let late: ReturnType<typeof setTimeout> | undefined;
+    const tooLate = new Promise<never>((_resolve, reject) => {
+      late = setTimeout(() => reject(new Error("not taken over within 5 seconds")), 5_000);
+    });
+    await Promise.race([now, tooLate]).finally(() => clearTimeout(late));
     expect(app.held).toBe(true);
     expect(await app.stillHeld()).toBe(true);
   });
