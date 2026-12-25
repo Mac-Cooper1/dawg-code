@@ -11,12 +11,14 @@ describe("loadTask", () => {
     expect(t.prompt).toContain("uppercased");
     expect(t.timeoutSeconds).toBe(900);
     expect(t.trials).toBe(3);
+    expect(t.level).toBe(2);
     expect(t.requires).toEqual([]);
     expect(t.setupScript).toBe(join(TASKS, "setup-and-delete", "setup.sh"));
     expect(t.solutionScript).toBe(join(TASKS, "setup-and-delete", "solution.sh"));
   });
 
   test("reads explicit fields", () => {
+    expect(loadTask(join(TASKS, "needs-mcp")).level).toBe(3);
     const t = loadTask(join(TASKS, "edit-greeting"));
     expect(t.timeoutSeconds).toBe(30);
     expect(t.trials).toBe(2);
@@ -73,6 +75,10 @@ describe("task validation errors name the task and the field", () => {
       "trials",
       /./,
     );
+  });
+  test.each(["0", "4", "1.5", '"1"', "hard"])("level must be 1, 2 or 3, not %s", (level) => {
+    const y = `id: bad-level\ntitle: t\nprompt: p\nlevel: ${level}\n`;
+    expectError(yamlWith("bad-level", y), "level", /must be 1, 2 or 3/);
   });
   test("tags must be a list of strings", () => {
     expectError(

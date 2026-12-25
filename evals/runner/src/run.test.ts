@@ -77,6 +77,18 @@ describe("runSuite with the built-in adapters", () => {
     expect(existsSync(join(art, "setup.stdout.log"))).toBe(true);
   });
 
+  test("rows carry the prompt set and the task's level", async () => {
+    const tasks = [loadTask(join(TASKS, "edit-greeting")), loadTask(join(TASKS, "needs-mcp"))];
+    const adapter = { ...createAdapter("noop"), features: new Set<string>() };
+    const res = await runSuite(opts({ adapter, tasks, promptSet: "lean" }));
+    const { rows } = readResultFiles([res.resultsFile as string]);
+    // A skipped task's row is told apart in the same way.
+    expect(rows.map((r) => [r.task, r.status, r.prompt_set, r.level]).sort()).toEqual([
+      ["edit-greeting", "fail", "lean", 2],
+      ["needs-mcp", "skipped", "lean", 3],
+    ]);
+  });
+
   test("tasks whose requirements the agent lacks are recorded as skipped", async () => {
     const tasks = [loadTask(join(TASKS, "needs-mcp")), loadTask(join(TASKS, "edit-greeting"))];
     const res = await runSuite(
@@ -175,6 +187,13 @@ describe("runSuite with the command adapter and a (fake) recording proxy", () =>
         tool_calls: 2,
         malformed_tool_calls: 1,
         cache_reuse_ratio: 90 / 200,
+        first_read_ms: 400,
+        first_token_ms: 410,
+        first_answer_ms: 600,
+        read_tokens_per_second: 250, // 110 tokens in 440 ms
+        gen_tokens_per_second: 20,
+        read_ms: 440,
+        gen_ms: 1000,
         failed_edits: null,
         invalid_records: 0,
       });

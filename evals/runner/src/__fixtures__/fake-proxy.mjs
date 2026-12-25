@@ -41,7 +41,17 @@ const server = createServer((req, res) => {
       status: 200,
       request: { messages: parsed.messages?.length ?? 0, tools: 0, body_bytes: body.length },
       usage: isChat ? { prompt_tokens: 100 * n, completion_tokens: 10, cached_tokens: null } : null,
-      timings: isChat ? { cache_n: n === 1 ? 0 : 90, prompt_n: n === 1 ? 100 : 10 } : null,
+      timings: isChat
+        ? {
+            cache_n: n === 1 ? 0 : 90,
+            prompt_n: n === 1 ? 100 : 10,
+            prompt_ms: n === 1 ? 400 : 40,
+            predicted_n: 10,
+            predicted_ms: 500,
+          }
+        : null,
+      first_token_ms: isChat ? 410 * n : null,
+      first_answer_ms: isChat ? 600 * n : null,
       tool_calls: isChat ? [{ name: "Edit", arguments_valid_json: n !== 2, schema_valid: null, error: null }] : [],
       finish_reason: "stop",
       error: null,

@@ -80,6 +80,7 @@ export function loadDawgTask(dirPath: string, fixtureDir: string): DawgTask {
     title: t.title,
     prompt: "",
     tags: t.tags,
+    level: null,
     timeoutSeconds: t.timeout_seconds,
     trials: t.trials,
     requires: ["dawgs"],

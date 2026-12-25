@@ -26,6 +26,8 @@ export const proxyRecordSchema = z.looseObject({
     .looseObject({ prompt_tokens: num, completion_tokens: num, cached_tokens: num })
     .nullable()
     .optional(),
+  first_token_ms: num,
+  first_answer_ms: num,
   timings: z
     .looseObject({
       cache_n: num,
@@ -33,6 +35,8 @@ export const proxyRecordSchema = z.looseObject({
       prompt_per_second: num,
       predicted_n: num,
       predicted_per_second: num,
+      prompt_ms: num,
+      predicted_ms: num,
     })
     .nullable()
     .optional(),
@@ -85,6 +89,20 @@ export interface RunMetrics {
   malformed_tool_calls: number;
   /** sum(cache_n) / sum(cache_n + prompt_n) over records with timings; null without timings. */
   cache_reuse_ratio: number | null;
+  /**
+   * How long the server read the first prompt: `prompt_ms` of the first model request with timings.
+   */
+  first_read_ms: number | null;
+  /** The first model request's wait until any reply text, and until text after its reasoning. */
+  first_token_ms: number | null;
+  first_answer_ms: number | null;
+  /** Tokens read per second of reading over the whole run. Tokens found in the cache not counted. */
+  read_tokens_per_second: number | null;
+  /** Tokens generated per second of generating over the whole run. */
+  gen_tokens_per_second: number | null;
+  /** The server's time spent reading prompts, and generating, over the whole run. */
+  read_ms: number | null;
+  gen_ms: number | null;
   /** From the agent transcript; not implemented by any adapter yet. */
   failed_edits: number | null;
   /** Proxy record lines the runner could not parse. */
@@ -100,6 +118,13 @@ export function emptyMetrics(): RunMetrics {
     tool_calls: 0,
     malformed_tool_calls: 0,
     cache_reuse_ratio: null,
+    first_read_ms: null,
+    first_token_ms: null,
+    first_answer_ms: null,
+    read_tokens_per_second: null,
+    gen_tokens_per_second: null,
+    read_ms: null,
+    gen_ms: null,
     failed_edits: null,
     invalid_records: 0,
   };
@@ -115,6 +140,27 @@ function sumNullable(values: (number | null | undefined)[]): number | null {
     }
   }
   return seen ? total : null;
+}
+
+/**
+ * Adds up one kind of work (reading or generating) over the records that give both its tokens and
+ * its time, so that the speed never divides the tokens of one request by the time of another.
+ */
+function workOf(
+  records: readonly ProxyRecord[],
+  tokensField: "prompt_n" | "predicted_n",
+  msField: "prompt_ms" | "predicted_ms",
+): { ms: number | null; tokensPerSecond: number | null } {
+  let tokens = 0;
+  let ms: number | null = null;
+  for (const { timings } of records) {
+    const n = timings?.[tokensField];
+    const t = timings?.[msField];
+    if (typeof n !== "number" || typeof t !== "number") continue;
+    tokens += n;
+    ms = (ms ?? 0) + t;
+  }
+  return { ms, tokensPerSecond: ms === null || ms <= 0 ? null : tokens / (ms / 1000) };
 }
 
 export function computeMetrics(parsed: ParsedRecords): RunMetrics {
@@ -137,6 +183,8 @@ export function computeMetrics(parsed: ParsedRecords): RunMetrics {
     promptN += t.prompt_n ?? 0;
   }
   const denom = cacheN + promptN;
+  const read = workOf(gen, "prompt_n", "prompt_ms");
+  const generated = workOf(gen, "predicted_n", "predicted_ms");
 
   return {
     requests: gen.length,
@@ -146,6 +194,13 @@ export function computeMetrics(parsed: ParsedRecords): RunMetrics {
     tool_calls: calls.length,
     malformed_tool_calls: malformed,
     cache_reuse_ratio: sawTimings && denom > 0 ? cacheN / denom : null,
+    first_read_ms: gen.find((r) => r.timings)?.timings?.prompt_ms ?? null,
+    first_token_ms: gen[0]?.first_token_ms ?? null,
+    first_answer_ms: gen[0]?.first_answer_ms ?? null,
+    read_tokens_per_second: read.tokensPerSecond,
+    gen_tokens_per_second: generated.tokensPerSecond,
+    read_ms: read.ms,
+    gen_ms: generated.ms,
     failed_edits: null,
     invalid_records: parsed.invalidLines,
   };

@@ -2,6 +2,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "vitest";
 import { tempDir } from "./__fixtures__/paths.ts";
+import { REPO_ROOT } from "./cli.ts";
 import { readResultFiles, resultFileName, sanitizeEndpoint } from "./results.ts";
 
 test("result file names: UTC date, agent, model slug", () => {
@@ -17,6 +18,30 @@ test("endpoints are written without credentials, query or fragment", () => {
     "https://api.example:8443/v1",
   );
   expect(sanitizeEndpoint("not a url")).toBe("<invalid url>");
+});
+
+test("rows written before waits, prompt sets and levels still load, and read as null", () => {
+  // The suite's first real run.
+  const file = join(REPO_ROOT, "docs", "measurements", "mac-mini", "coding-baseline.jsonl");
+  const { rows, errors } = readResultFiles([file]);
+  expect(errors).toEqual([]);
+  expect(rows).toHaveLength(10);
+  expect(rows.filter((r) => r.status === "pass").map((r) => r.task)).toEqual([
+    "answer-repo-question",
+  ]);
+  for (const row of rows) {
+    expect(row).toMatchObject({ prompt_set: null, level: null });
+    expect(row.metrics.cache_reuse_ratio).not.toBeNull();
+    expect(row.metrics).toMatchObject({
+      first_read_ms: null,
+      first_token_ms: null,
+      first_answer_ms: null,
+      read_tokens_per_second: null,
+      gen_tokens_per_second: null,
+      read_ms: null,
+      gen_ms: null,
+    });
+  }
 });
 
 test("unreadable rows are reported with file and line, not thrown", () => {
