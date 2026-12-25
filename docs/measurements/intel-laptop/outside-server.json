@@ -1,0 +1,24 @@
+{
+  "what": "Dawg Code against the same llama-server as an outside endpoint (--endpoint), and what that server sends while it reads",
+  "session": {
+    "command": "dawg -p \"Say hi in one short sentence.\" --endpoint http://127.0.0.1:<port>/v1 --model qwen3.5-4b-q4 --prompt-set full",
+    "requests": 1,
+    "prompt_tokens": 9761,
+    "cached_tokens": 0,
+    "slot_tokens_before": 5930,
+    "common_prefix_tokens": 3522,
+    "read_ms": 456767,
+    "read_tokens_per_second": 21.37,
+    "first_reasoning_s": 456.8,
+    "first_text_s": 464.6,
+    "turn_s": 465.2,
+    "status_shown_while_reading": "Working"
+  },
+  "raw_stream": {
+    "request": "POST /v1/chat/completions, stream: true, no return_progress, about 4,400 prompt tokens",
+    "headers_s": 0.3,
+    "comment_chunks_s": [30.5, 60.7, 90.9, 121.1, 151.3, 181.6],
+    "comment_chunk": ":\\n\\n",
+    "first_data_s": 200.3
+  }
+}

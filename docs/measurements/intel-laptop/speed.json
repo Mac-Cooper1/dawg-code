@@ -1,0 +1,72 @@
+{
+  "schema": 1,
+  "started_at": "2026-12-25T20:51:32.386Z",
+  "endpoint": "http://127.0.0.1:18435",
+  "label": "MacBook Pro 2019, Intel Core i7-8557U (4 cores), 16 GB, CPU only",
+  "server": {
+    "model": "Qwen3.5-4B-IQ4_XS.gguf",
+    "alias": "qwen3.5-4b-q4",
+    "build": "b12359-b1b770d90",
+    "window": 32768,
+    "slots": 2
+  },
+  "generate": 64,
+  "sizes": [
+    {
+      "size": 2000,
+      "runs": [
+        {
+          "prompt_n": 2000,
+          "prompt_ms": 84978.288,
+          "cache_n": 0,
+          "predicted_n": 64,
+          "predicted_ms": 10004.514,
+          "read_tokens_per_second": 23.54,
+          "gen_tokens_per_second": 6.4
+        },
+        {
+          "prompt_n": 2000,
+          "prompt_ms": 85569.372,
+          "cache_n": 0,
+          "predicted_n": 64,
+          "predicted_ms": 9936.57,
+          "read_tokens_per_second": 23.37,
+          "gen_tokens_per_second": 6.44
+        }
+      ],
+      "median": {
+        "prompt_n": 2000,
+        "read_tokens_per_second": 23.455,
+        "gen_tokens_per_second": 6.42
+      }
+    },
+    {
+      "size": 6000,
+      "runs": [
+        {
+          "prompt_n": 6000,
+          "prompt_ms": 266458.824,
+          "cache_n": 0,
+          "predicted_n": 64,
+          "predicted_ms": 11914.587,
+          "read_tokens_per_second": 22.52,
+          "gen_tokens_per_second": 5.37
+        },
+        {
+          "prompt_n": 6000,
+          "prompt_ms": 261457.571,
+          "cache_n": 0,
+          "predicted_n": 64,
+          "predicted_ms": 11929.29,
+          "read_tokens_per_second": 22.95,
+          "gen_tokens_per_second": 5.36
+        }
+      ],
+      "median": {
+        "prompt_n": 6000,
+        "read_tokens_per_second": 22.735,
+        "gen_tokens_per_second": 5.365
+      }
+    }
+  ]
+}
