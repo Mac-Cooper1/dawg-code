@@ -6,6 +6,7 @@
 import { closeSync, constants, fstatSync, openSync, readSync, statSync } from "node:fs";
 import path from "node:path";
 import { parseRuleList } from "@dawg/compat";
+import { isPromptSetId, PROMPT_SET_IDS, type PromptSetId } from "@dawg/engine";
 import { type PermissionMode, PermissionModeSchema } from "@dawg/protocol";
 
 export type OutputFormat = "text" | "json" | "stream-json";
@@ -24,6 +25,11 @@ export interface CliOptions {
   modelFile: string | null;
   /** Context window per conversation for `--model-file`, in tokens. */
   contextSize: number | null;
+  /**
+   * `--prompt-set`: the instructions and tools sessions start with. Null or left out (`auto`):
+   * `DAWG_PROMPT_SET`, else what suits the model.
+   */
+  promptSet?: PromptSetId | null;
   permissionMode: PermissionMode | null;
   allowedTools: string[];
   disallowedTools: string[];
@@ -96,6 +102,7 @@ const FLAGS: Record<string, Spec> = {
   "--endpoint": { type: "value", key: "endpoint", metavar: "url" },
   "--model-file": { type: "value", key: "modelFile", metavar: "path" },
   "--context-size": { type: "value", key: "contextSize", metavar: "tokens" },
+  "--prompt-set": { type: "value", key: "promptSet", metavar: "set" },
   "--permission-mode": { type: "value", key: "permissionMode", metavar: "mode" },
   "--dangerously-skip-permissions": { type: "boolean", key: "skipPermissions" },
   "--allowedTools": { type: "list", key: "allowedTools", metavar: "rules" },
@@ -168,6 +175,15 @@ function parseMode(value: string): PermissionMode {
     );
   }
   return mode;
+}
+
+/** `--prompt-set`: a set, or null for `auto`. */
+function parsePromptSet(value: string): PromptSetId | null {
+  if (value === "auto") return null;
+  if (isPromptSetId(value)) return value;
+  throw new UsageError(
+    `--prompt-set must be one of ${["auto", ...PROMPT_SET_IDS].join(", ")}, not "${value}".`,
+  );
 }
 
 function positiveInt(flag: string, value: string): number {
@@ -291,6 +307,7 @@ function parseOrThrow(argv: readonly string[]): ParsedArgs {
     modelFile: values.modelFile ?? null,
     contextSize:
       values.contextSize === undefined ? null : positiveInt("--context-size", values.contextSize),
+    promptSet: values.promptSet === undefined ? null : parsePromptSet(values.promptSet),
     permissionMode,
     allowedTools: parseRuleList(lists.allowedTools),
     disallowedTools: parseRuleList(lists.disallowedTools),
@@ -397,6 +414,7 @@ function compatOptions(
     endpoint: null,
     modelFile: null,
     contextSize: null,
+    promptSet: null,
     permissionMode: null,
     allowedTools: [],
     disallowedTools: [],
@@ -544,6 +562,10 @@ Model (one of):
   --model <id>                     The model to use on the endpoint
   --effort <level>                 Reasoning effort, from the levels the model offers
                                    (for example low, medium or xhigh)
+  --prompt-set <set>               What sessions start with: full (all instructions and tools),
+                                   lean (fewer, so a small model answers sooner and keeps more
+                                   of its context window) or auto (default: DAWG_PROMPT_SET,
+                                   else what suits the model)
 
 Output (with -p):
   --output-format <format>         text (default): the final message

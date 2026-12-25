@@ -106,6 +106,26 @@ describe("parseArgs", () => {
   });
 });
 
+describe("--prompt-set", () => {
+  it("reads a set; auto, the default, leaves the choice to the engine", () => {
+    expect(options(["-p", "x", "--prompt-set", "lean"]).promptSet).toBe("lean");
+    expect(options(["--prompt-set=full"]).promptSet).toBe("full");
+    expect(options(["-p", "x", "--prompt-set", "auto"]).promptSet).toBeNull();
+    expect(options(["-p", "x"]).promptSet).toBeNull();
+    // Whoever starts the engine chooses it, so the servers take it too.
+    expect(options(["serve", "--prompt-set", "lean"]).promptSet).toBe("lean");
+    expect(options(["acp", "--prompt-set", "lean"]).promptSet).toBe("lean");
+  });
+
+  it("refuses any other value, and no value", () => {
+    expect(error(["-p", "x", "--prompt-set", "tiny"])).toBe(
+      '--prompt-set must be one of auto, full, lean, not "tiny".',
+    );
+    expect(error(["-p", "x", "--prompt-set"])).toContain("--prompt-set needs a set");
+    expect(error(["compat", "--prompt-set", "lean"])).toContain("--prompt-set");
+  });
+});
+
 describe("--effort", () => {
   it("reads a level and leaves the default alone without one", () => {
     expect(options(["-p", "x", "--effort", "low"]).effort).toBe("low");

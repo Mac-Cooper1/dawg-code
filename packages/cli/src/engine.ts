@@ -118,6 +118,8 @@ export function buildEngine(input: {
     },
     // Round 9: plugins' sensitive values, kept the same way (DAWG_CREDENTIAL_STORE picks).
     plugins: { env: input.env ?? process.env },
+    // `--prompt-set`; without it the engine goes by DAWG_PROMPT_SET, then the model's profile.
+    ...(options.promptSet == null ? {} : { promptSet: options.promptSet }),
     ...(options.maxTurns === null ? {} : { limits: { maxRequestsPerTurn: options.maxTurns } }),
     ...(input.assembler === undefined ? {} : { assembler: input.assembler }),
     ...(input.callbackHooks === undefined ? {} : { callbackHooks: input.callbackHooks }),

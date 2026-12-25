@@ -37,6 +37,7 @@ function refusedOptions(options: CliOptions): string[] {
     options.strictMcpConfig && "--strict-mcp-config",
     options.agents !== null && "--agents",
     options.agent !== null && "--agent",
+    options.promptSet != null && "--prompt-set",
   ].filter((option): option is string => typeof option === "string");
 }
 

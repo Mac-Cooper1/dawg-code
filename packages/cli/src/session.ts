@@ -26,12 +26,13 @@ export const RECOMMENDED_CONTEXT_WINDOW = 32_768;
  * files, not a fixed list.
  */
 export function contextWindowWarning(
-  snapshot: Pick<SessionSnapshot, "modelInfo" | "contextPrefix">,
+  snapshot: Pick<SessionSnapshot, "modelInfo" | "contextPrefix" | "promptSet">,
 ): string | null {
   const contextWindow = snapshot.modelInfo?.contextWindow ?? 0;
   if (contextWindow <= 0 || contextWindow >= RECOMMENDED_CONTEXT_WINDOW) return null;
   const n = (value: number) => value.toLocaleString("en-US");
-  const load = `Load the model with a context of ${n(RECOMMENDED_CONTEXT_WINDOW)} tokens or more.`;
+  const lean = snapshot.promptSet === "lean" ? "That is with the lean prompt set. " : "";
+  const load = `${lean}Load the model with a context of ${n(RECOMMENDED_CONTEXT_WINDOW)} tokens or more.`;
   const window = `Warning: the model's context window is ${n(contextWindow)} tokens`;
   const prefix = snapshot.contextPrefix;
   if (prefix === undefined) {
@@ -44,6 +45,16 @@ export function contextWindowWarning(
   return total >= contextWindow
     ? `${window}, but every request starts with about ${about} tokens of instructions and tool definitions, more than the window holds. ${load}`
     : `${window}, and every request starts with about ${about} tokens of instructions and tool definitions, which leaves little room to work. ${load}`;
+}
+
+/**
+ * One line on a session that started with fewer instructions and tools than usual
+ * (`SessionSnapshot.promptSet`), and how to have them all; null for the usual start.
+ */
+export function promptSetNotice(snapshot: Pick<SessionSnapshot, "promptSet">): string | null {
+  return snapshot.promptSet === "lean"
+    ? "Prompt set: lean (fewer instructions and tools, for a small model). --prompt-set full starts with all of them."
+    : null;
 }
 
 /** A failure the run reports and exits on. */
