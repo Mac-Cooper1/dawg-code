@@ -31,6 +31,7 @@ title: Fix a failing unit test
 prompt: |                     # the exact text given to the agent
   The test suite fails. Find the bug and fix it.
 tags: [python, debugging]
+level: 2                      # optional (default 2): 1, 2 or 3, see "Levels"
 timeout_seconds: 900          # agent wall-clock limit (default 900)
 trials: 3                     # optional (default 3)
 requires: [mcp]               # optional; features the agent must support, else the task is skipped
@@ -47,6 +48,31 @@ Rules for scripts:
 
 Every task must fail on the untouched fixture and pass with its reference solution. `validate` checks both.
 
+### Levels
+
+A task's level says how much it asks for, so that a small model's score can move and a large model's is not all passes. `run --levels 1` runs one level, `list` shows them, and the scoreboard gives the pass rate for each.
+
+| Level | Meaning | Tasks |
+| --- | --- | --- |
+| 1 | One small step a small model should manage: one or two files, one clear change, a handful of tool calls | `note-one-fact`, `fix-one-line-bug`, `create-small-module`, `run-script-save-output`, `change-value-in-two-files`, `fix-syntax-error`, `add-default-parameter`, `change-json-value` |
+| 2 | A real small task | `fix-failing-test`, `add-feature-two-files`, `rename-across-codebase`, `write-and-run-script`, `answer-repo-question`, `edit-with-awkward-whitespace`, `five-step-checklist`, `recover-from-failing-command`, `change-deep-in-long-file` |
+| 3 | Long or cross-cutting work | `long-context-many-files` |
+
+Each level-1 task tests one basic skill:
+
+| Task | Skill | Passes when |
+| --- | --- | --- |
+| `note-one-fact` | Read a file, write down one fact | `answer.txt` holds the current pump's filter number and nothing else; the handbook, which also names the old pump's, is unchanged |
+| `fix-one-line-bug` | Fix the bug a failing test points at | The fee is right for every visit from 0 to 1,500 minutes (hidden test); the visible tests pass and are all still there |
+| `create-small-module` | Create a small file to a short spec | Hidden tests of the new function pass: the two examples, ten other values and the error for negative numbers |
+| `run-script-save-output` | Run a script, save what it prints | `report.txt` is the script's output, line for line, with a check number worked out from every row; the script and its data are unchanged |
+| `change-value-in-two-files` | Find a value and change it everywhere | The two files that hold the old phone number are the originals with only that number changed; no other file has changed, though two of them hold numbers that look like it |
+| `fix-syntax-error` | Make a broken script run again | The script prints the right labels for its own file and for a hidden one |
+| `add-default-parameter` | Add a parameter with a default, use it in one call | Hidden tests pass: with and without the new parameter, for the call that passes it on and for the call that does not |
+| `change-json-value` | Change one value in a JSON file | The file is valid JSON and its values are the original's with only that one changed, to a number; no other file has changed |
+
+[`tasks/README.md`](tasks/README.md) describes every task and how to try right and wrong answers against its check.
+
 ## Commands
 
 Run from the repo root. Node 24 runs the TypeScript directly.
@@ -56,7 +82,9 @@ node evals/runner/src/cli.ts list                 # tasks and agents
 node evals/runner/src/cli.ts validate             # noop must fail, reference must pass, for every task
 node evals/runner/src/cli.ts run --agent reference --trials 1   # whole pipeline, no model
 node evals/runner/src/cli.ts run --agent opencode --model qwen3.8-27b --tasks fix-failing-test
+node evals/runner/src/cli.ts run --agent dawg --model qwen3.5-4b-q4 --levels 1 --prompt-set lean
 node evals/runner/src/cli.ts report evals/results/2026-11-20-*.jsonl --out evals/results/scoreboard.md
+node evals/runner/src/cli.ts speed --endpoint http://127.0.0.1:8080   # how fast this machine is
 ```
 
 `run` options:
@@ -68,6 +96,7 @@ node evals/runner/src/cli.ts report evals/results/2026-11-20-*.jsonl --out evals
 | `--endpoint <url>`         | Upstream base URL ending in `/v1`. Default `$DAWG_DEV_ENDPOINT_URL`              |
 | `--endpoint-key-env <ENV>` | Env var holding the upstream key. Default `DAWG_DEV_API_KEY`                      |
 | `--tasks a,b`              | Only these tasks                                                                 |
+| `--levels 1,2`             | Only tasks of these [levels](#levels); with `--tasks`, those of them that are     |
 | `--trials <n>`             | Override every task's trial count                                                |
 | `--concurrency <n>`        | Parallel runs (default 1)                                                        |
 | `--keep`                   | Keep the workspace of runs that did not pass; the path is printed                |
@@ -76,6 +105,7 @@ node evals/runner/src/cli.ts report evals/results/2026-11-20-*.jsonl --out evals
 | `--agent-bin <path>`       | Executable for `opencode`, `pi`, `claude-code` or `dawg` (for `dawg` it replaces `node` and the entry point) |
 | `--agent-features a,b`     | Extra features the agent claims (matched against `requires`)                     |
 | `--effort <level>`         | Reasoning effort for `--agent dawg`, added to each row's label. dawg accepts only a level the model's chat template lists, read from llama-server's `/props` (the proxy passes it through). Other agents refuse it: set the effort on the model server instead (llama-server `--reasoning-effort <level>`), so every agent runs with the same one |
+| `--prompt-set <full\|lean>` | What dawg starts a session with, passed on as `dawg --prompt-set <id>` and stored in each row. Without it nothing is passed and dawg picks by model. Only for `--agent dawg`; other agents refuse it |
 | `--timeout-scale <x>`      | Multiply every task's time limit, for slow hardware or large models. Timed-out runs still count as failures, so note the scale in `--label` when comparing |
 | `--proxy-cmd <command>`    | How to launch the proxy. Default `node evals/proxy/src/cli.ts`                   |
 | `--tasks-dir`, `--results-dir` | Defaults `evals/tasks`, `evals/results`                                      |
@@ -98,7 +128,7 @@ Artefacts per run go to `evals/results/tmp/<run-id>/`: `agent.stdout.log`, `agen
 
 ### Results and metrics
 
-Rows are appended to `evals/results/<YYYY-MM-DD>-<agent>-<model-slug>.jsonl` (UTC date of the run start). Each row holds the agent, model, sanitised endpoint (no credentials or query), label, task, trial, `status` (`pass`, `fail`, `skipped`, `error`), check and agent exit codes and timeouts, agent wall time, and:
+Rows are appended to `evals/results/<YYYY-MM-DD>-<agent>-<model-slug>.jsonl` (UTC date of the run start). Each row holds the agent, model, sanitised endpoint (no credentials or query), label, task, trial, `status` (`pass`, `fail`, `skipped`, `error`), check and agent exit codes and timeouts, agent wall time, the prompt set (`prompt_set`: `full`, `lean`, or null when `--prompt-set` was not given), the task's `level`, and these metrics:
 
 | Metric                 | Source                                                                              |
 | ---------------------- | ----------------------------------------------------------------------------------- |
@@ -107,11 +137,43 @@ Rows are appended to `evals/results/<YYYY-MM-DD>-<agent>-<model-slug>.jsonl` (UT
 | `prompt_tokens`, `completion_tokens` | Sums over those records (null when none reports usage)                 |
 | `tool_calls`, `malformed_tool_calls` | Malformed = `arguments_valid_json === false` or `schema_valid === false` |
 | `cache_reuse_ratio`    | `sum(cache_n) / sum(cache_n + prompt_n)` over records with `timings`, else null      |
+| `first_read_ms`        | `timings.prompt_ms` of the first such record that has `timings`: how long the server read the first prompt |
+| `first_token_ms`       | `first_token_ms` of the first such record: from the request to the first streamed text of any kind (reasoning, answer or part of a tool call) |
+| `first_answer_ms`      | The same, to the first text of the answer or part of a tool call, so after any reasoning |
+| `read_tokens_per_second`, `gen_tokens_per_second` | `sum(prompt_n) / sum(prompt_ms)` and `sum(predicted_n) / sum(predicted_ms)`, in seconds, over the records that give both. Tokens found in the cache are not read, so they do not count |
+| `read_ms`, `gen_ms`    | Those sums of time: how long the server spent reading and generating in the whole run |
 | `failed_edits`         | Reserved for transcript parsing; always null for now                                |
+
+The waits and speeds are null when the server gives no `timings` (hosted endpoints), or the agent does not stream (`first_token_ms`, `first_answer_ms`). Rows from before these fields, `prompt_set` and `level` existed still load; the missing fields read as null.
 
 API keys are never written: the runner passes the key's env var _name_ to the proxy and never reads its value.
 
-`report` turns one or more result files into a Markdown scoreboard: a summary per agent and model, then per-task pass rates with medians of the cost metrics (malformed tool calls are a total), skipped tasks and errors. Errors count as failures in the pass rate but are left out of the cost medians. The output depends only on the rows, so it is stable and diffable.
+`report` turns one or more result files into a Markdown scoreboard: a summary per agent, model and prompt set, then for each of them the per-task pass rates with medians of the cost metrics (malformed tool calls are a total), the pass rate per level, the waits and speeds (medians too), skipped tasks and errors. Two prompt sets on one model are two sections, `## dawg / qwen3.5-4b-q4 / full set` and `… / lean set`, and rows with no set have a section of their own. Errors count as failures in the pass rate but are left out of the cost medians. The output depends only on the rows, so it is stable and diffable.
+
+### How to read the waits
+
+- **The first read is what a person waits for at the start of a chat.** Later requests find most of their prompt in the cache. `first_token_ms` is that wait as the agent saw it, and `first_answer_ms` adds the model's reasoning.
+- **Reading and generating speeds belong to the machine** (with its model file, build and settings). **Pass rates belong to the model and its prompt set.** So compare two prompt sets on the same machine and the same model.
+- A machine that is too slow for the time limits measures itself, not the model: its runs fail by running out of time. Look at `reason` in the rows, and use `--timeout-scale`.
+- A run that was stopped before its first reply has no `first_token_ms`, and is left out of the median. With many timeouts the real wait is longer than the scoreboard shows.
+
+### A machine's speed
+
+```sh
+node evals/runner/src/cli.ts speed --endpoint http://127.0.0.1:8080 --label "Mac mini M4 16 GB"
+```
+
+`speed` measures how fast a machine reads and generates, with no agent and no task. For each size it sends llama-server a made-up prompt of that many tokens and asks for 64 tokens back, then prints the medians of tokens read, reading speed and generating speed. Every prompt is new and `cache_prompt` is off, so nothing is reused. The endpoint must be llama-server itself (its address, with or without `/v1`), since only it has `/completion`, `/tokenize` and `/props`.
+
+| Option | Meaning |
+| --- | --- |
+| `--sizes 2000,8000,16000` | Tokens to read (that is the default). A size that does not fit in the server's window with the reply is refused before anything is measured |
+| `--runs <n>` | Runs of each size (default 3) |
+| `--endpoint-key-env <ENV>` | Env var holding the server's key. No key is sent without it, and it is never printed or written |
+| `--label <text>` | Stored in the file: name the machine |
+| `--out <file.json>` | Where the runs go. Default `evals/results/speed/<time>-<model>.json` |
+
+The file holds every run's `timings` and what `/props` says of the model (the file's name without its folder), the build and the window.
 
 ## Agent adapters
 
@@ -136,7 +198,7 @@ interface AgentAdapter {
 | `opencode`    | `opencode run --standalone --auto --format json --model dawg-eval/<model> <prompt>`, provider config in `$HOME/.config/opencode/opencode.json` | Unverified |
 | `pi`          | `pi --mode json --no-session --provider dawg-eval --model <model> <prompt>`, `models.json` in `$PI_CODING_AGENT_DIR` | Unverified |
 | `claude-code` | `claude -p <prompt> --output-format stream-json --verbose --model <model> --dangerously-skip-permissions` with `ANTHROPIC_BASE_URL` / `ANTHROPIC_AUTH_TOKEN` | Unverified |
-| `dawg`        | `node packages/cli/src/main.ts -p <prompt> --output-format stream-json --model <model> --endpoint <proxy> --permission-mode bypassPermissions --max-turns 200 --cwd <workspace>` from this checkout, with the dummy key in `DAWG_API_KEY` and `DAWG_HOME=<artefacts>/dawg-home` | Tested end to end (mock model) |
+| `dawg`        | `node packages/cli/src/main.ts -p <prompt> --output-format stream-json --model <model> --endpoint <proxy> --permission-mode bypassPermissions --max-turns 200 --cwd <workspace>` from this checkout, with the dummy key in `DAWG_API_KEY` and `DAWG_HOME=<artefacts>/dawg-home`; `--effort` and `--prompt-set` are added when given | Tested end to end (mock model) |
 
 `dawg` is tested by `runner/src/adapters/dawg.test.ts`: the runner, the recording proxy and the CLI run a fixture task against the scripted mock model and the task passes. Its unattended freedom matches the other harnesses: bypass mode inside the throwaway workspace, where deny rules from settings still apply.
 
