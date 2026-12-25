@@ -144,7 +144,7 @@ Rows are appended to `evals/results/<YYYY-MM-DD>-<agent>-<model-slug>.jsonl` (UT
 | `read_ms`, `gen_ms`    | Those sums of time: how long the server spent reading and generating in the whole run |
 | `failed_edits`         | Reserved for transcript parsing; always null for now                                |
 
-The waits and speeds are null when the server gives no `timings` (hosted endpoints), or the agent does not stream (`first_token_ms`, `first_answer_ms`). Rows from before these fields, `prompt_set` and `level` existed still load; the missing fields read as null.
+`first_token_ms` and `first_answer_ms` are null when the agent does not stream or no reply came. The others need the server's `timings`, so they are null for hosted endpoints. Rows from before these fields, `prompt_set` and `level` existed still load; the missing fields read as null.
 
 API keys are never written: the runner passes the key's env var _name_ to the proxy and never reads its value.
 
