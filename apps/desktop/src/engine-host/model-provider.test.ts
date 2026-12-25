@@ -11,7 +11,7 @@ import {
   type ModelStreamEvent,
   RuntimeError,
 } from "@dawg/engine";
-import type { Endpoint } from "@dawg/models";
+import type { Endpoint, StartRequest, StartStoreOptions } from "@dawg/models";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { HostToMain, ModelGrant } from "../shared/engine-host-messages.ts";
 import {
@@ -46,6 +46,8 @@ interface Fixture {
   /** While set, streams wait for `release()` before replying. */
   hold(): { release(): void };
   logs: string[];
+  /** The stores of saved starts made, what each was asked, and the slots it was told are in use. */
+  stores: { options: StartStoreOptions; asked: StartRequest[]; used: number[] }[];
 }
 
 function endpoint(overrides: Partial<Endpoint> = {}): Endpoint {
@@ -81,7 +83,8 @@ function finished(text: string): ModelStreamEvent {
   };
 }
 
-function fixture(options: { grantTimeoutMs?: number } = {}): Fixture {
+function fixture(options: { grantTimeoutMs?: number; slotSaveDir?: string } = {}): Fixture {
+  const stores: Fixture["stores"] = [];
   const requests: Request[] = [];
   const sent: Sent[] = [];
   const logs: string[] = [];
@@ -111,7 +114,19 @@ function fixture(options: { grantTimeoutMs?: number } = {}): Fixture {
     },
     log: (line) => logs.push(line),
     createClient,
+    createStore: (storeOptions) => {
+      const store: Fixture["stores"][number] = { options: storeOptions, asked: [], used: [] };
+      stores.push(store);
+      return {
+        prepare: async (request) => {
+          store.asked.push(request);
+          return "none";
+        },
+        markUsed: (slot) => store.used.push(slot),
+      };
+    },
     ...(options.grantTimeoutMs === undefined ? {} : { grantTimeoutMs: options.grantTimeoutMs }),
+    ...(options.slotSaveDir === undefined ? {} : { slotSaveDir: options.slotSaveDir }),
   });
 
   return {
@@ -119,6 +134,7 @@ function fixture(options: { grantTimeoutMs?: number } = {}): Fixture {
     requests,
     sent,
     logs,
+    stores,
     nextRequest() {
       const ready = requests[seen];
       if (ready !== undefined) {
@@ -556,6 +572,122 @@ describe("the model provider", () => {
 // ---------------------------------------------------------------------------------------------
 // Through the engine: two sessions on the bundled runtime take turns on its slot
 // ---------------------------------------------------------------------------------------------
+
+describe("saved starts", () => {
+  const QWEN = "qwen3.8-27b-q8";
+  const start: StartRequest = { slot: 0, start: "Be brief.", read: async () => {} };
+  /** A launch of the bundled runtime: another port and another key each time. */
+  const launched = (n: number) =>
+    endpoint({ baseUrl: `http://127.0.0.1:4100${n}/v1`, apiKey: `key-${n}` });
+
+  it("one store for each launch of the runtime, shared by every connection to it", async () => {
+    const f = fixture({ slotSaveDir: "/data/runtime/slots" });
+    const first = await connectWith(f, null, {
+      modelId: QWEN,
+      endpoint: launched(1),
+      slots: BUNDLED_SLOTS,
+    });
+    const second = await f.provider.connect(QWEN);
+    expect(await first.starts?.prepare(start)).toBe("none");
+    expect(await second.starts?.prepare(start)).toBe("none");
+    expect(f.stores).toHaveLength(1);
+    expect(f.stores[0]?.options).toMatchObject({
+      origin: "http://127.0.0.1:41001",
+      apiKey: "key-1",
+      totalSlots: 2,
+      slotSaveDir: "/data/runtime/slots",
+    });
+    expect(f.stores[0]?.asked).toEqual([start, start]);
+
+    // The helper became ready: a new generation of the same server, whose slots are in use.
+    f.provider.receive({ type: "models-changed" });
+    const asking = first.starts?.prepare(start);
+    f.grant(await f.nextRequest(), {
+      modelId: QWEN,
+      endpoint: launched(1),
+      slots: BUNDLED_SLOTS,
+      generation: 2,
+    });
+    await asking;
+    expect(f.stores).toHaveLength(1);
+    expect(f.stores[0]?.asked).toHaveLength(3);
+
+    // The runtime was started again: the sessions' connections use the new launch's store.
+    f.provider.receive({ type: "models-changed" });
+    const next = first.starts?.prepare(start);
+    f.grant(await f.nextRequest(), {
+      modelId: QWEN,
+      endpoint: launched(2),
+      slots: BUNDLED_SLOTS,
+      generation: 3,
+    });
+    await next;
+    await second.starts?.prepare(start);
+    expect(f.stores.map((s) => [s.options.apiKey, s.asked.length])).toEqual([
+      ["key-1", 3],
+      ["key-2", 2],
+    ]);
+  });
+
+  it("the store of the server a conversation request really goes to knows its slot is in use", async () => {
+    const f = fixture({ slotSaveDir: "/data/runtime/slots" });
+    const connection = await connectWith(f, null, {
+      modelId: QWEN,
+      endpoint: launched(1),
+      slots: BUNDLED_SLOTS,
+    });
+    await connection.starts?.prepare(start);
+    // Started again after the start was prepared, and before the request went out.
+    f.provider.receive({ type: "models-changed" });
+    const answered = drain(connection.client, { ...ask("hi"), slot: 0 });
+    f.grant(await f.nextRequest(), {
+      modelId: QWEN,
+      endpoint: launched(2),
+      slots: BUNDLED_SLOTS,
+      generation: 2,
+    });
+    await answered;
+    // Side requests have slots of their own, which nothing is restored into.
+    await drain(connection.utility?.client as ModelClient, ask("title"));
+    expect(f.stores.map((s) => s.used)).toEqual([[], [0]]);
+  });
+
+  it("no store for a server that is not the bundled runtime, or with the switch off", async () => {
+    const f = fixture({ slotSaveDir: "/data/runtime/slots" });
+    const none = { tools: true, vision: false, reasoning: true, cacheControl: false };
+    const ollama = await connectWith(f, "ollama/qwen3:32b", {
+      modelId: "ollama/qwen3:32b",
+      endpoint: endpoint({ kind: "ollama", model: "qwen3:32b" }),
+    });
+    const other = await connectWith(f, "remote:1/x", {
+      modelId: "remote:1/x",
+      endpoint: endpoint({ kind: "remote", capabilities: none }),
+      slots: BUNDLED_SLOTS,
+    });
+    expect([ollama.starts, other.starts]).toEqual([undefined, undefined]);
+    const off = fixture();
+    const bundled = await connectWith(off, null, { modelId: QWEN, slots: BUNDLED_SLOTS });
+    expect(bundled.starts).toBeUndefined();
+    await drain(bundled.client, { ...ask("hi"), slot: 0 });
+    expect([...f.stores, ...off.stores]).toEqual([]);
+  });
+
+  it("a model main refuses is reported once, in main's words", async () => {
+    const f = fixture({ slotSaveDir: "/data/runtime/slots" });
+    const connection = await connectWith(f, null, {
+      modelId: QWEN,
+      endpoint: launched(1),
+      slots: BUNDLED_SLOTS,
+    });
+    f.provider.receive({ type: "models-changed" });
+    const asking = connection.starts?.prepare(start);
+    f.refuse(await f.nextRequest(), "No model is installed.");
+    await expect(asking).rejects.toMatchObject({
+      kind: "unavailable",
+      message: "No model is installed.",
+    });
+  });
+});
 
 describe("the model provider in the engine", () => {
   let root: string;

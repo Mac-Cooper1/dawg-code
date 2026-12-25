@@ -14,6 +14,7 @@ import {
   type Engine,
   type SearchProvider,
 } from "@dawg/engine";
+import { savedStartsDir, savedStartsEnabled } from "@dawg/models";
 import type { Transport } from "@dawg/protocol";
 import type { HostToMain, WebSearchConfig } from "../shared/engine-host-messages.ts";
 import { createDawgTrash } from "./dawg-trash.ts";
@@ -66,6 +67,8 @@ export function createRealEngine(config: RealEngineConfig): RealHostedEngine {
   const models = createParentModelProvider({
     send: config.send,
     log: config.log,
+    // Main hands the runtime the same folder of the same data root (main/models/runtime.ts).
+    ...(savedStartsEnabled(process.env) ? { slotSaveDir: savedStartsDir(config.dataRoot) } : {}),
     ...(config.grantTimeoutMs === undefined ? {} : { grantTimeoutMs: config.grantTimeoutMs }),
     ...(config.createClient === undefined ? {} : { createClient: config.createClient }),
   });

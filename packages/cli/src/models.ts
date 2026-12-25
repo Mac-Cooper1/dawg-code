@@ -41,6 +41,8 @@ import {
   resolveHubCacheDir,
   resolveRuntimeBinary,
   RuntimeError as SupervisorError,
+  savedStartsDir,
+  savedStartsEnabled,
   toEndpoint,
   twoSlotLayout,
 } from "@dawg/models";
@@ -481,7 +483,7 @@ async function setupModelFile(
       alias,
     },
     paths: {
-      slotSaveDir: path.join(options.dawgHome, "runtime", "slots"),
+      slotSaveDir: savedStartsDir(options.dawgHome),
       logDir: path.join(options.dawgHome, "logs"),
     },
   });
@@ -520,6 +522,10 @@ async function setupModelFile(
         options.log,
       ),
     },
+    // Asked for at each request: a server that crashed and was started again has empty slots.
+    ...(savedStartsEnabled(options.env)
+      ? { starts: { prepare: async (request) => supervisor.startStore().prepare(request) } }
+      : {}),
   };
   return {
     defaultModel: endpoint.model,
