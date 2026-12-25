@@ -122,6 +122,8 @@ const command = (session: SessionRuntime, name: string, args = "") =>
     session,
     engine: h.engine,
     homeDir: h.home,
+    settingsFlags: undefined,
+    capabilities: {},
     describeEndpoint: () => null,
   });
 const outputOf = async (session: SessionRuntime, name: string, args = "") => {
