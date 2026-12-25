@@ -1,0 +1,8 @@
+id: change-json-value
+title: Change one setting in a JSON file
+prompt: |
+  The greenhouse sensor reports too often. In `config/sensors.json`, please set
+  its `interval_seconds` to 300 and leave everything else as it is.
+tags: [javascript, json, edit, small]
+level: 1
+timeout_seconds: 450

@@ -1,0 +1,9 @@
+id: add-default-parameter
+title: Give a function a second parameter with a default
+prompt: |
+  Please give `formatPrice` in `src/price.js` a second parameter `currency` that
+  defaults to `"EUR"`, and use it in the result instead of the fixed EUR. Then
+  make `src/invoice.js` pass the invoice's own `currency` to it.
+tags: [javascript, edit, node-test, small]
+level: 1
+timeout_seconds: 600

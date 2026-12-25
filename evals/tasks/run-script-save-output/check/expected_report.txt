@@ -1,0 +1,7 @@
+Seed library: 22 kinds, 390 packets
+Shelf A: 83 packets, 3587 g
+Shelf B: 141 packets, 925 g
+Shelf C: 74 packets, 266 g
+Shelf D: 92 packets, 234 g
+Running low: aubergine, chervil, parsnip, pumpkin, sweetcorn
+Check number: 14376

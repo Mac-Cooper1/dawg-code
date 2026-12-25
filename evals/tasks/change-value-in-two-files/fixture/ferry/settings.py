@@ -1,0 +1,8 @@
+"""Settings for the ticket printer."""
+
+FERRY_NAME = "Gull Island ferry"
+SEATS = 142
+BOOKING_PHONE = "555-0142"
+LOST_PROPERTY_PHONE = "555-0147"
+PRICE_ADULT_CENTS = 1250
+PRICE_CHILD_CENTS = 600

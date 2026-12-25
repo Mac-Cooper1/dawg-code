@@ -1,0 +1,9 @@
+id: note-one-fact
+title: Write down one fact from a handbook
+prompt: |
+  Which filter does our current pond pump take? It's in
+  `docs/garden-handbook.md`. Please write just the part number, nothing else,
+  to a new file `answer.txt` in the project root.
+tags: [text, read, question-answering, small]
+level: 1
+timeout_seconds: 450

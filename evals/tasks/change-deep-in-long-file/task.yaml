@@ -11,4 +11,5 @@ prompt: |
   Ember Tithe without changing how any other card behaves, and keep the
   tests passing (`python3 -m unittest discover -s tests`).
 tags: [python, debugging, long-file, navigation]
+level: 2
 timeout_seconds: 900

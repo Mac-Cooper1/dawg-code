@@ -1,0 +1,25 @@
+{
+  "site": "Allotment 12",
+  "interval_seconds": 600,
+  "sensors": [
+    {
+      "name": "gate",
+      "kind": "contact",
+      "interval_seconds": 60,
+      "alert": { "open_minutes": 10 }
+    },
+    {
+      "name": "greenhouse",
+      "kind": "temperature",
+      "interval_seconds": 300,
+      "alert": { "below": 4, "above": 32.5 }
+    },
+    {
+      "name": "water butt",
+      "kind": "level",
+      "interval_seconds": 60,
+      "alert": null
+    }
+  ],
+  "send_to": ["log", "display"]
+}

@@ -29,4 +29,5 @@ prompt: |
   `data/expenses.csv` so that the summary is written to
   `reports/summary.json`.
 tags: [python, scripting, data, csv, run-command]
+level: 2
 timeout_seconds: 900

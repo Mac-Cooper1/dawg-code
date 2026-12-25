@@ -8,4 +8,5 @@ prompt: |
   any other mention of the old name behind. Behaviour must not change, and
   the test suite (`node --test`) must still pass.
 tags: [javascript, refactor, rename, multi-file]
+level: 2
 timeout_seconds: 900

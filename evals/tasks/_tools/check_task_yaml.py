@@ -14,7 +14,7 @@ import re
 import sys
 
 REQUIRED = ("id", "title", "prompt", "tags")
-KNOWN = set(REQUIRED) | {"timeout_seconds", "trials", "requires"}
+KNOWN = set(REQUIRED) | {"level", "timeout_seconds", "trials", "requires"}
 
 
 def parse(text):
@@ -79,6 +79,9 @@ def main():
     for key in ("timeout_seconds", "trials"):
         if key in fields and not re.fullmatch(r"[1-9][0-9]*", str(fields[key])):
             problems.append(f"{key} must be a positive integer")
+    # The runner's default is 2; here every task says its level.
+    if fields.get("level") not in ("1", "2", "3"):
+        problems.append("level must be 1, 2 or 3")
     if "requires" in fields and not isinstance(fields["requires"], list):
         problems.append("requires must be a list")
     for required_path in ("fixture", "check.sh", "solution"):

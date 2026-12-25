@@ -1,0 +1,7 @@
+{ferry}
+Passenger: {name}
+Sailing:   {sailing}
+Paid:      {price} EUR
+
+Be at the pier ten minutes before the ferry leaves.
+To change your booking, call 555-0142 before noon on the day before.
