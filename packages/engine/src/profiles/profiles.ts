@@ -12,6 +12,7 @@
  *   compacts only when the next reply might not fit.
  * - `maxOutputTokens` is a ceiling, not a reservation: the runtime cuts each request's limit to
  *   what is left of the window.
+ * - `promptSet`: our choice, from the size of the model and of the window the catalog gives it.
  */
 import type { ModelProfile } from "../contracts/prompt.ts";
 
@@ -53,6 +54,8 @@ const QWEN38: ModelProfileDetails = {
   // Card: preserve_thinking "is enabled by default"; the template keeps all reasoning unless it
   // is set to false. Nothing to send.
   chatTemplateKwargs: null,
+  // A catalog model for large Macs: its window holds the whole start many times over.
+  promptSet: "full",
 };
 
 /**
@@ -88,6 +91,8 @@ const QWEN36: ModelProfileDetails = {
   // the template drops earlier reasoning whenever a user message arrives, and our notes are user
   // messages, so the rendered prefix would change under the cache on every note.
   chatTemplateKwargs: { preserve_thinking: true },
+  // As Qwen3.8: a catalog model for large Macs.
+  promptSet: "full",
 };
 
 /**
@@ -121,6 +126,10 @@ const QWEN35: ModelProfileDetails = {
   // earlier reasoning (Qwen3.6's preserve_thinking came later); it drops reasoning from before
   // the latest user message, as the card's "No Thinking Content in History" asks.
   chatTemplateKwargs: null,
+  // The 4B and 9B models are the catalog's for 8 GB and 16 GB Macs, with 32K and 64K windows. The
+  // full start would take up to a third of that before the person types, and minutes to read on a
+  // slow Mac.
+  promptSet: "lean",
 };
 
 /**
@@ -152,6 +161,8 @@ const ORNITH15: ModelProfileDetails = {
   // The template differs from Qwen3.5's in one place: it keeps the reasoning of every earlier
   // reply, so nothing needs sending to get the behaviour Qwen3.6 gets from preserve_thinking.
   chatTemplateKwargs: null,
+  // As Qwen3.5-9B, which it is built on: a 9B model for 16 GB Macs with a 64K window.
+  promptSet: "lean",
 };
 
 /**
@@ -177,6 +188,8 @@ const LAGUNA_XS_21: ModelProfileDetails = {
   // use cases, we recommend enabling thinking and preserving reasoning in message history". With
   // it on, the template also keeps the reasoning of every earlier reply.
   chatTemplateKwargs: { enable_thinking: true },
+  // As Qwen3.8: a catalog model for larger Macs.
+  promptSet: "full",
 };
 
 /**
@@ -201,6 +214,8 @@ const GPT_OSS: ModelProfileDetails = {
   // tool_calls[0], so a second call in one reply would vanish from history.
   parallelToolCalls: false,
   chatTemplateKwargs: null,
+  // As Qwen3.8: a catalog model for larger Macs.
+  promptSet: "full",
 };
 
 /**
@@ -225,6 +240,8 @@ const MINICPM5: ModelProfileDetails = {
   // <think> block, so the model answers at once. Left unset it may think first, which a title or
   // a page summary does not need.
   chatTemplateKwargs: { enable_thinking: false },
+  // Never read: a helper has no sessions of its own.
+  promptSet: "full",
 };
 
 /** For models not in the catalog (a GGUF loaded by hand, a remote endpoint). */
@@ -240,6 +257,9 @@ export const DEFAULT_PROFILE: ModelProfileDetails = {
   // Our choice: many templates render only one call per reply, so ask for one at a time.
   parallelToolCalls: false,
   chatTemplateKwargs: null,
+  // Nothing says how large an unknown model is, so nothing is taken from it. The person can choose
+  // the lean set (DAWG_PROMPT_SET, --prompt-set).
+  promptSet: "full",
 };
 
 const PROFILES: ReadonlyMap<string, ModelProfileDetails> = new Map(

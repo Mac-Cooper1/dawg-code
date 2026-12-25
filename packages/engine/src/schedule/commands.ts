@@ -16,6 +16,7 @@
  * durable tasks (./durable.ts).
  */
 import { CommandError, type CommandResult, type SlashCommand } from "../commands/types.ts";
+import { leavesOut } from "../prompt/sets.ts";
 import { RuntimeError } from "../runtime/errors.ts";
 import type { SessionRuntime } from "../runtime/session.ts";
 import { durableRunNote } from "./durable.ts";
@@ -30,6 +31,9 @@ function runnerOf(session: SessionRuntime, command: string): ScheduleRunner {
   }
   return runner;
 }
+
+/** The tool a self-paced loop needs. */
+const SCHEDULE_WAKEUP = "ScheduleWakeup";
 
 const ONLY_WHILE_OPEN =
   "Loops and scheduled prompts run only while dawg is open and the session is idle.";
@@ -49,6 +53,13 @@ export const loopCommand: SlashCommand = {
     const reason = runner.inactiveReason();
     if (reason !== null) throw new CommandError(ctx.name, reason);
     const args = parseLoopArguments(ctx.args);
+    if (args.interval === null && leavesOut(ctx.session.promptSet, SCHEDULE_WAKEUP)) {
+      // The model sets the pace with that tool, so the loop would end after its first run.
+      throw new CommandError(
+        ctx.name,
+        "This session's model cannot pick the pace of a loop: it started without the scheduling tools. Give an interval, such as /loop 10m check the deploy.",
+      );
+    }
     const loopFile =
       args.prompt === null ? await readLoopPrompt(ctx.session.cwd, ctx.homeDir) : null;
     const promptText = args.prompt ?? (loopFile?.text as string);

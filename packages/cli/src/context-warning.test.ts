@@ -1,6 +1,6 @@
 import type { ModelInfo } from "@dawg/protocol";
 import { describe, expect, it } from "vitest";
-import { contextWindowWarning } from "./session.ts";
+import { contextWindowWarning, promptSetNotice } from "./session.ts";
 
 const model = (contextWindow: number) => ({ contextWindow }) as ModelInfo;
 
@@ -47,5 +47,26 @@ describe("contextWindowWarning", () => {
         "dawg's instructions and tool definitions are in it. Load the model with a context of " +
         "32,768 tokens or more.",
     );
+  });
+
+  it("names the lean set, which the figure is already for", () => {
+    const snapshot = {
+      modelInfo: model(16_384),
+      contextPrefix: { systemPrompt: 1500, instructions: 0, tools: 4200 },
+    };
+    expect(contextWindowWarning({ ...snapshot, promptSet: "lean" })).toContain(
+      "about 5,700 tokens of instructions and tool definitions, which leaves little room to " +
+        "work. That is with the lean prompt set. Load the model",
+    );
+    expect(contextWindowWarning({ ...snapshot, promptSet: "full" })).not.toContain("prompt set");
+  });
+});
+
+describe("promptSetNotice", () => {
+  it("is one line for the lean set, and nothing for the usual start or a dawg's chat", () => {
+    expect(promptSetNotice({ promptSet: "lean" })).toContain("Prompt set: lean");
+    expect(promptSetNotice({ promptSet: "lean" })).not.toContain("\n");
+    expect(promptSetNotice({ promptSet: "full" })).toBeNull();
+    expect(promptSetNotice({})).toBeNull();
   });
 });

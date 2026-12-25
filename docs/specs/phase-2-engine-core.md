@@ -140,6 +140,21 @@ Rules:
 
 All prompt text is written for this project. Each instruction must earn its place on the eval suite.
 
+#### Prompt sets (added later, 0.1.1)
+
+What a session starts with grew with each phase, to about 10,900 tokens from the command line and 13,000 in the app. That is a third of a small model's 32K window, and minutes of reading on a slow Mac. A **prompt set** (`packages/engine/src/prompt/sets.ts`) says what a coding session starts with, so the start can be sized to the model. A set is data: the built-in tools it offers, and whether it has the memory segment, the skills (the Skill tool and the listing) and the preview.
+
+- `full` is everything, for every model but the small ones.
+- `lean` offers `Read`, `Write`, `Edit`, `Glob`, `Grep`, `Bash`, `TaskStop`, `TodoWrite`, `AskUserQuestion` and `ExitPlanMode`, about 6,000 tokens in all. It has no web, scheduling, notebook, LSP, agent or workflow tools, no memory, no skills and no preview. The core instructions, instruction files, MCP servers, output style and structured output stay. The person's `/skill-name` commands still work: their text goes to the model as the prompt. A skill that asks for a subagent (`context: fork`) runs in the conversation instead.
+
+A session's set is chosen when it opens, from the first of these that names one:
+
+1. the engine option `promptSet` (`--prompt-set` on the command line);
+2. `DAWG_PROMPT_SET` in the environment, then in the settings' `env`: `full`, `lean`, or `auto` for the model's. An unknown value is ignored, with a notice in the session;
+3. the profile of the model it opens with: `lean` for the 4B and 9B models, `full` for all others and for models dawg does not know.
+
+The set is **fixed while the session is open**, since the tools are part of the cached prefix: a model switch keeps it. Resuming a session opens it afresh, so it is chosen again. Sets are for main coding sessions. A dawg's sessions and subagents have their own rules for their tools, and no set. `SessionSnapshot.promptSet` tells clients which one a session has.
+
 ### Tools
 
 Names and input fields follow Claude Code's public tool reference so that permission rules and, later, hooks written for it keep working. Limits below are the documented ones; they are settings, not constants.

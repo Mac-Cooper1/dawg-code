@@ -128,4 +128,5 @@ export const fakeProfile: ModelProfile = {
   compactionThreshold: 0.65,
   parallelToolCalls: false,
   chatTemplateKwargs: null,
+  promptSet: "full",
 };

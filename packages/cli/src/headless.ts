@@ -29,7 +29,7 @@ import {
   toolLine,
   workflowLines,
 } from "./render.ts";
-import { openSession, RunError, runErrorFrom } from "./session.ts";
+import { openSession, promptSetNotice, RunError, runErrorFrom } from "./session.ts";
 import { type Running, start } from "./start.ts";
 import { type Denial, type ResultLineInput, resultLine, subtypeFor } from "./stream-result.ts";
 import { approveProjectCode, dawgOf, hookLine, skippedLine } from "./trust.ts";
@@ -161,6 +161,8 @@ export async function runHeadless(options: CliOptions, io: Io): Promise<number> 
     }
     let sessionId = snapshot.session.id;
     if (snapshot.session.agent != null) verbose(`Running as the ${snapshot.session.agent} agent.`);
+    const lean = promptSetNotice(snapshot);
+    if (lean !== null) verbose(lean);
     const startRequests = snapshot.usage?.totals.requests ?? 0;
     let usage: Usage | null = snapshot.usage;
     let status: SessionStatus = snapshot.session.status;

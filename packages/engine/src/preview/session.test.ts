@@ -269,6 +269,26 @@ describe("preview tools through the host", () => {
     expect(s.mock.chatRequests).toHaveLength(4);
   });
 
+  it("a session with the lean prompt set has no preview: no tools, and no check of the page", async () => {
+    s = await setup({
+      engine: { promptSet: "lean" },
+      script: [toolCall("Write", { file_path: "a.html", content: "a" }), text("Done.")],
+    });
+    const app = await s.connect({ capabilities: { preview: true } });
+    const stop = actAsWindow(app, () => answer({ autoVerify: true }));
+    const snap = await app.client.request("session.create", {
+      cwd: s.project,
+      mode: "acceptEdits",
+    });
+    expect(snap.promptSet).toBe("lean");
+    await app.client.request("session.prompt", { sessionId: snap.session.id, prompt: ask("Go") });
+    const end = await app.waitFor(finished(snap.session.id));
+    stop();
+    expect(end.payload).toMatchObject({ finalText: "Done." });
+    expect(toolNamesSent(s)).toEqual([[], []]);
+    expect(app.events.some((e) => e.event === "preview.requested")).toBe(false);
+  });
+
   it("autoVerify: lets the turn end when the switch is off", async () => {
     s = await setup({
       script: [toolCall("Write", { file_path: "a.txt", content: "a" }), text("Done.")],

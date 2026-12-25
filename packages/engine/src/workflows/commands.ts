@@ -36,10 +36,12 @@ import {
   type SlashCommand,
   type WorkflowCommandCall,
 } from "../commands/types.ts";
+import { leavesOut } from "../prompt/sets.ts";
 import { RuntimeError } from "../runtime/errors.ts";
 import type { SessionRuntime } from "../runtime/session.ts";
 import type { WorkflowManager } from "./manager.ts";
 import type { SavedWorkflow } from "./saved.ts";
+import { WORKFLOW_TOOL_NAME } from "./tool.ts";
 import { ultracodeAnswer } from "./ultracode.ts";
 
 /** A description for the `/` menu and `/help`: one line, kept short. */
@@ -534,6 +536,9 @@ export function ultracodeCommand(session: SessionRuntime, args: string): string 
   }
   const off = manager.off();
   if (off !== null) return ultracodeAnswer(false, off);
+  if (leavesOut(session.promptSet, WORKFLOW_TOOL_NAME)) {
+    return ultracodeAnswer(false, "this session started without the Workflow tool.");
+  }
   manager.setUltracode(rest !== "off");
   return ultracodeAnswer(rest !== "off", null);
 }

@@ -95,6 +95,22 @@ Settings → Models manages everything that runs your sessions.
 
 **Switching models.** The model picker in the composer changes a session's model. Changing the bundled model or its context restarts the runtime.
 
+### Small models start with fewer tools
+
+Before it reads your first message, a model reads dawg's instructions and a description of every tool it may use. With a small model that takes a large part of the context window, and on a slower Mac it can take minutes. So sessions that open with one of the small catalog models (Qwen3.5 4B and 9B, Ornith 1.5 9B) start with about half as much. They answer sooner and have more room for your work.
+
+**What stays.** Reading, searching and changing files, running commands, the task list, questions to you, and plans. Your instruction files (`CLAUDE.md`), MCP servers, hooks and output style work as before, and so do your own `/` commands and skills when you type their names.
+
+**What is left out.** Reading and searching the web, subagents and workflows, memory, skills the model picks by itself, the tools for the preview pane, notebook editing, language servers, monitors, and scheduling by the model. `/loop` needs an interval, such as `/loop 10m check the deploy`.
+
+**To have everything anyway,** add this to `~/.dawg/settings.json` and start a new session:
+
+```json
+{ "env": { "DAWG_PROMPT_SET": "full" } }
+```
+
+On the command line, `--prompt-set full` does it for one run. `lean` in place of `full` gives any other model the short start, for example a small model file you added yourself, and `auto` goes back to what suits the model. `/status` says when a session has the short start. A session keeps what it opened with, even if you switch its model; reopening it chooses again.
+
 ## Sessions
 
 ### Starting a session
