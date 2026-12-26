@@ -10,7 +10,8 @@
  * - **Taking over** (`follow`). A process that does not hold it notices when it is free: at once
  *   when its holder lets go (the lock file is watched, and the system tells its removal), and when
  *   the holder died without letting go, at the next look at it, every `checkMs` (5 seconds).
- *   Nothing loops busily meanwhile.
+ *   The lock is also looked at once more right after each watch starts, since the system tells
+ *   nothing of a change made before the watch is live. Nothing loops busily meanwhile.
  * - **Still ours** (`stillHeld`). The runner asks before each look: a lock someone removed, or took
  *   over, is no longer this process's. A removed one it takes again; with another's in its place,
  *   it stops what it runs, and starts nothing more until it holds the lock again.
@@ -56,6 +57,8 @@ export class DawgHostLock {
   #problem: string | null = null;
   #watcher: FSWatcher | null = null;
   #timer: ReturnType<typeof setInterval> | null = null;
+  /** The one look that follows the start of a watch, waiting for the watch to be live. */
+  #settle: NodeJS.Immediate | null = null;
   #onTaken: (() => void) | null = null;
   #closed = false;
 
@@ -98,7 +101,7 @@ export class DawgHostLock {
     // A change seen while a take is under way is looked at again after it: that take may have
     // read the lock before its holder let go.
     let again = false;
-    const attempt = () => {
+    const attempt = (settling = false) => {
       if (this.#taking !== null) {
         again = true;
         return;
@@ -112,10 +115,15 @@ export class DawgHostLock {
         } else if (again) {
           again = false;
           attempt();
-        } else this.#watchLock(attempt, false);
+        } else if (!settling) {
+          this.#watchLock(attempt, false);
+        }
+        // Else this was the look that follows the start of a watch, and that watch is left as it
+        // is: it was telling of changes before this look read the lock, so nothing between the
+        // two is missed. It starts no further look, so no lock is looked at again and again.
       });
     };
-    this.#timer = setInterval(attempt, this.#checkMs);
+    this.#timer = setInterval(() => attempt(), this.#checkMs);
     this.#timer.unref?.();
     this.#watchLock(attempt, true);
   }
@@ -125,12 +133,21 @@ export class DawgHostLock {
    * watched: the lock is made as a link to a file of another name, and macOS's folder events did
    * not say when it went (measured). Watched afresh after each take that found it held, since
    * that may be a new file. When it is gone already, it may be free: tried at once the first
-   * time, and at the next look after a take that failed (so nothing loops on a lock that cannot
-   * be used).
+   * time.
+   *
+   * `fs.watch` is not live when it returns: the system is told of the watch on the event loop's
+   * next round, and a change before that is never told of (measured on macOS: a file removed in
+   * the same turn, or one `setImmediate` later, gave no event; two later, it did). The take
+   * before this watch may also have read the lock just before its holder let go. So the lock is
+   * looked at once more when the watch is live, two turns on, whether there was a file to watch
+   * or not. That look starts no watch and no further look, so nothing loops on a lock that cannot
+   * be used.
    */
-  #watchLock(attempt: () => void, tryIfGone: boolean): void {
+  #watchLock(attempt: (settling?: boolean) => void, tryIfGone: boolean): void {
     this.#watcher?.close();
     this.#watcher = null;
+    if (this.#settle !== null) clearImmediate(this.#settle);
+    this.#settle = null;
     try {
       const watcher = watch(this.file, { persistent: false }, () => attempt());
       watcher.on("error", () => {
@@ -139,8 +156,17 @@ export class DawgHostLock {
       });
       this.#watcher = watcher;
     } catch {
-      if (tryIfGone) setImmediate(attempt);
+      if (tryIfGone) {
+        setImmediate(() => attempt());
+        return;
+      }
     }
+    this.#settle = setImmediate(() => {
+      this.#settle = setImmediate(() => {
+        this.#settle = null;
+        attempt(true);
+      });
+    });
   }
 
   /**
@@ -194,6 +220,8 @@ export class DawgHostLock {
     this.#onTaken = null;
     if (this.#timer !== null) clearInterval(this.#timer);
     this.#timer = null;
+    if (this.#settle !== null) clearImmediate(this.#settle);
+    this.#settle = null;
     this.#watcher?.close();
     this.#watcher = null;
   }
