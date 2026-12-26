@@ -79,6 +79,7 @@ export {
   MCP_START_WAIT_MS,
   MCP_TOOL_TIMEOUT_MS,
   type McpDecision,
+  type McpDecisionInput,
   type McpToolFilter,
   SessionMcp,
   type SessionMcpOptions,

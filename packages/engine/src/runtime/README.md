@@ -252,6 +252,11 @@ but the engine would not know who waits. So the engine schedules slots itself
   model" and `queuePosition` (1 = next), in `session.status` and in `summary()`. A new
   `session.status` goes out each time the position moves, and "Working" again once the request
   has its slot. An interrupt ends the wait at once; nothing is sent and no slot is held.
+- A new session's start is read before its first turn where the server keeps starts
+  (`../model/early.ts`): `createSession` begins it and does not wait for it. It holds a slot as a
+  request does, gives way when another session's request has to wait (`SlotRequest.giveWay`), and
+  hands its slot to the session's own first request (`ScheduledClientOptions.held`). The session
+  stays "idle" meanwhile, with a message that says so.
 - Titles go through the scheduler of the `utility` pool, so two sessions' titles take turns on
   the title slot too; a session never shows as queued for one.
 - A helper model (a tiny model in a server of its own) can take every side request instead:
@@ -263,10 +268,10 @@ but the engine would not know who waits. So the engine schedules slots itself
   request. The app's engine host and the command line both use it.
 - The owner of a lease is a string: the session's id, or a subagent's session id. A fork's
   first request prefers its parent's last slot (`SlotRequest.prefer`), where its start is cached.
-- The parts: `SlotScheduler.acquire({ owner, signal?, onQueue?, priority?, gate?, stop? })`
-  resolves with a lease `{ slot, release() }`; `scheduledClient(client, scheduler, { owner,
-  onQueue?, gate? })` wraps a `ModelClient` so each `stream` takes and gives back a lease, and
-  reports the place in line (null once the wait ends).
+- The parts: `SlotScheduler.acquire({ owner, signal?, onQueue?, priority?, gate?, stop?,
+  giveWay? })` resolves with a lease `{ slot, release() }`; `scheduledClient(client, scheduler,
+  { owner, onQueue?, gate?, held? })` wraps a `ModelClient` so each `stream` takes and gives back
+  a lease, and reports the place in line (null once the wait ends).
 
 ### Background sessions
 

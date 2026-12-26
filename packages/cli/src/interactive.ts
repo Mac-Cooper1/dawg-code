@@ -69,7 +69,7 @@ import {
 import { editorCommand, openInEditor, rewindInteractively } from "./rewind.ts";
 import { openChat, openSession, promptSetNotice, runErrorFrom, type Talk } from "./session.ts";
 import { type Running, start } from "./start.ts";
-import { redrawStatusRows, statusLineRows } from "./status-line.ts";
+import { redrawStatusRows, sessionLineRows, statusLineRows } from "./status-line.ts";
 import { approveProjectCode, askProjectCode, dawgOf, hookLine, skippedLine } from "./trust.ts";
 
 type RequestEvent = Extract<
@@ -222,6 +222,8 @@ export async function runInteractive(
   let statusLine: SessionSnapshot["statusLine"] = null;
   /** How many status line rows sit above the prompt now, to replace them in place. */
   let statusRowsDrawn = 0;
+  /** The session's own line among them: what it does while it waits for a message. */
+  let sessionLineDrawn: string | null = null;
   /** True while the prompt waits for a line between turns. */
   let atPrompt = false;
   let keybindings: CliKeybindings | null = null;
@@ -429,14 +431,31 @@ export async function runInteractive(
       if (want !== null) watch(want, true);
     };
     followPullRequest();
+    const sessionLine = (): string | null => {
+      const open = current === null ? undefined : running?.engine.get(current.session.id);
+      return open?.status === "idle" ? open.statusMessage : null;
+    };
     /** The status line's rows for this terminal, drawn only at an interactive terminal. */
-    const statusRows = () =>
-      tty
-        ? statusLineRows(statusLine ?? null, {
-            columns: (io.stdout as { columns?: number }).columns ?? 80,
-            colour: colourOn(io),
-          })
-        : [];
+    const statusRows = () => {
+      if (!tty) return [];
+      const terminal = {
+        columns: (io.stdout as { columns?: number }).columns ?? 80,
+        colour: colourOn(io),
+      };
+      sessionLineDrawn = sessionLine();
+      return [
+        ...sessionLineRows(sessionLineDrawn, terminal),
+        ...statusLineRows(statusLine ?? null, terminal),
+      ];
+    };
+    /** Between turns, new rows replace the old ones above the prompt at once. */
+    const redrawStatus = () => {
+      if (!atPrompt || !tty || inputClosed) return;
+      const rows = statusRows();
+      io.stdout.write(redrawStatusRows(statusRowsDrawn, rows));
+      statusRowsDrawn = rows.length;
+      rl.prompt(true);
+    };
     // Round 5: keybindings (./keybindings.ts), at an interactive terminal.
     if (tty) {
       keybindings = new CliKeybindings({
@@ -470,15 +489,10 @@ export async function runInteractive(
       if (event.event === "statusLine.updated") {
         statusLine = event.payload.statusLine;
         followPullRequest();
-        // Between turns, the new line replaces the old one above the prompt at once.
-        if (atPrompt && tty && !inputClosed) {
-          const rows = statusRows();
-          io.stdout.write(redrawStatusRows(statusRowsDrawn, rows));
-          statusRowsDrawn = rows.length;
-          rl.prompt(true);
-        }
+        redrawStatus();
         return;
       }
+      if (event.event === "session.status" && sessionLine() !== sessionLineDrawn) redrawStatus();
       if (event.event === "schedules.updated") {
         const { sessionId: _id, seq: _seq, time: _time, ...state } = event.payload;
         schedules = state;
@@ -490,6 +504,7 @@ export async function runInteractive(
         if (atPrompt && tty) io.stdout.write("\n");
         idleWait?.abort();
       }
+      const written = view.written;
       view.render(event);
       if (
         event.event === "permission.requested" ||
@@ -527,6 +542,8 @@ export async function runInteractive(
       }
       if (event.event === "compaction.finished")
         finished.add(`${event.payload.sessionId}/compaction`);
+      // The rows are not the last thing above the prompt any more: new ones do not replace them.
+      if (view.written !== written) statusRowsDrawn = 0;
       wake();
     });
 
@@ -849,6 +866,8 @@ class View {
   readonly #dawg: (sessionId: string) => ReturnType<typeof dawgOf>;
   /** True when the last thing written to standard output did not end a line. */
   #midLine = false;
+  /** How often it has written, so that others know whether it did. */
+  written = 0;
   readonly #streamed = new Set<string>();
   readonly #started = new Map<string, { toolName: string; input: Record<string, unknown> }>();
   #mode: string | null = null;
@@ -879,6 +898,7 @@ class View {
 
   write(text: string): void {
     if (text === "") return;
+    this.written += 1;
     this.#io.stdout.write(text);
     this.#midLine = !text.endsWith("\n");
   }

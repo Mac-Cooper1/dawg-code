@@ -46,6 +46,24 @@ describe("followUps", () => {
     expect(ui.seenSeq).toEqual({ known: 3, fresh: 7 });
   });
 
+  it("counts what an unused session says of itself as seen, wherever the person looks", () => {
+    const loaded = applyReplay(
+      reduce(emptyEngineSlice(), { type: "snapshot", snapshot: makeSnapshot(makeSummary("s1")) }),
+      "s1",
+      [],
+    );
+    const prev = app(loaded);
+    const reading = createStream("s1");
+    reading.emit("session.status", { status: "idle", waitingOn: null, message: "Reading." });
+    reading.emit("session.status", { status: "idle", waitingOn: null, message: null });
+    const quiet = applyLive(loaded, reading.events);
+    expect(followUps(prev, quiet).ui.seenSeq.s1).toBe(2);
+    // A turn is news.
+    const after = applyLive(quiet, turn("s1", 2, "completed"));
+    const { ui } = followUps({ ...app(quiet), ui: { ...prev.ui, seenSeq: { s1: 2 } } }, after);
+    expect(ui.seenSeq.s1).toBe(2);
+  });
+
   it("reports turns that end in a loaded session, once", () => {
     let slice = applyReplay(
       reduce(emptyEngineSlice(), { type: "snapshot", snapshot: makeSnapshot(makeSummary("s1")) }),

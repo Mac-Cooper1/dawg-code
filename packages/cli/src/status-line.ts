@@ -174,6 +174,19 @@ export function statusLineRows(
 }
 
 /**
+ * What the session says it does while it waits for a message (`session.status` while idle), as one
+ * dim row above the status line; no row when it says nothing.
+ */
+export function sessionLineRows(
+  message: string | null,
+  options: { columns: number; colour: boolean },
+): string[] {
+  if (message === null) return [];
+  const text = fitLine(cleanLine(`(${message})`, false), Math.max(10, options.columns - 4));
+  return [options.colour ? `\u001b[2m${text}\u001b[0m` : text];
+}
+
+/**
  * What replaces the status line drawn above the prompt with `rows`, the cursor on the prompt's
  * line: that line and the `previous` rows above it are cleared in place, then the new rows are
  * written. The caller draws the prompt again after it.
