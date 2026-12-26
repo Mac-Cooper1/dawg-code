@@ -168,10 +168,10 @@ You can quit even in the middle of a turn. When Dawg Code opens again, every ses
 
 Before its first reply a model reads dawg's instructions and a description of every tool it may use. On a fast Mac that takes seconds, and on a slow one minutes. Dawg Code saves the result the first time and puts it back after that: when you reopen the app, when a model is loaded again, and after an idle unload. While the first read runs, the session says "Reading its instructions for the first time."
 
-A new session starts on this at once, while you type, so you can send at any time and the reply waits only for what is left. If another session needs the model meanwhile, that one goes first, and the new session reads its instructions with your first message.
+When the model holds no conversation yet, a new session starts on this at once, while you type, so you can send at any time and the reply waits only for what is left. If another session needs the model meanwhile, that one goes first, and the new session reads its instructions with your first message.
 
 - **A saved start belongs to one model and one set of instructions.** Your instruction files (`CLAUDE.md`) and memory are part of it. After you change them or add an MCP server, the next session reads once more.
-- **It helps at the start.** The first chat after the app or the model starts gets it. A chat in another project, opened while the model already holds one, reads its own instructions as before.
+- **It helps whenever the model turns to another chat.** The model holds one chat at a time. When another one is next, its saved instructions are put back first, and only that chat's own messages are read again.
 - **The files** are in `~/.dawg/runtime/slots` and take at most about 8 GB together; the ones unused longest are removed first. They hold your instruction files' text in the model's own form. You can delete them while Dawg Code is closed.
 
 ### Session actions

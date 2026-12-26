@@ -177,7 +177,7 @@ import {
 import { limitWithoutWaits, type TimeLimit } from "../model/deadline.ts";
 import { EarlyRead, earlyStartEnabled } from "../model/early.ts";
 import { scheduledClient } from "../model/slots.ts";
-import { savedStartClient } from "../model/starts.ts";
+import { savedStartClient, withConversation } from "../model/starts.ts";
 import {
   DEFAULT_SESSION_STYLE,
   loadSessionStyle,
@@ -666,6 +666,8 @@ export class SessionRuntime {
   /** A hook said `continue: false` this turn: it ends at the next safe point. */
   #hookStop = false;
   #connection: ModelConnection;
+  /** The conversation its requests go on with (`EngineContext.conversations`). */
+  #conversation = "";
   /** Where conversation requests go: the connection's client, behind its pool's scheduler. */
   #client!: ModelClient;
   /** Where titles go, likewise. */
@@ -1152,6 +1154,7 @@ export class SessionRuntime {
         ...this.#agentPrefix(),
         ...this.#stylePrefix(),
       });
+    this.#setConversation(this.#findConversation());
     this.#connection = init.connection;
     this.#useConnection(init.connection);
     this.#profile = ctx.profileFor(init.connection.client.endpoint);
@@ -3043,14 +3046,12 @@ export class SessionRuntime {
       await this.#reloadInstructions();
       // So are the skills loaded so far, within a budget (../skills).
       // From a point: the view before it stays as it is, and the summary replaces the rest.
+      const kept = input.from === undefined ? [] : this.#writer.snapshot.view.slice(0, input.from);
       const view =
         input.from === undefined
           ? this.#withProjectText(result.messages, "rebuilt")
           : this.#withProjectText(
-              [
-                ...this.#writer.snapshot.view.slice(0, input.from),
-                partialSummaryNote(result.summary, this.tasks),
-              ],
+              [...kept, partialSummaryNote(result.summary, this.tasks)],
               "kept",
             );
       const messages = withSkillsReattached(view, this.#skills, (text) =>
@@ -3070,7 +3071,8 @@ export class SessionRuntime {
         tokensBefore: before,
         tokensAfter: after,
       });
-      this.#afterViewReplaced(after);
+      const goesOn = kept.some((m) => m.role === "user" && m.kind === "prompt");
+      this.#afterViewReplaced(after, goesOn);
       // Phase 6: the chat's new start lasts with its new view, and the summary goes in the log.
       if (this.#dawg !== null) {
         await this.#dawg.keep();
@@ -3132,7 +3134,7 @@ export class SessionRuntime {
       tokensBefore: before,
       tokensAfter: after,
     });
-    this.#afterViewReplaced(after);
+    this.#afterViewReplaced(after, true);
     this.#emit("compaction.finished", {
       compactionId,
       outcome: "completed",
@@ -3144,7 +3146,10 @@ export class SessionRuntime {
     this.#emitUsage();
   }
 
-  #afterViewReplaced(tokens: number): void {
+  /** `goesOn`: the view still begins with part of the conversation, so it is the same one. */
+  #afterViewReplaced(tokens: number, goesOn: boolean): void {
+    const { compactions } = this.#writer.snapshot;
+    this.#setConversation(goesOn ? this.#conversation : `${this.id}#${compactions}`);
     this.#compactedTo = tokens;
     this.#nextPromptTokens = tokens;
     this.#viewGeneration += 1;
@@ -3479,7 +3484,8 @@ export class SessionRuntime {
   async #firstRequest(): Promise<ModelRequest> {
     const met = this.#mcpSettled ? null : await this.#withMcp((input) => this.#mcp.foresee(input));
     const { system, tools } = met?.prefix ?? this.#prefix;
-    return { ...this.#requestModel().options, messages: [system], tools };
+    const { options } = this.#requestModel();
+    return { ...options, messages: [system], tools, conversation: this.#conversation };
   }
 
   /**
@@ -3930,10 +3936,11 @@ export class SessionRuntime {
             held: (request) => this.#early?.join(request),
           });
     // Phase 6, milestone 14 (review): a turn may be background work in a foreground session.
-    this.#client = withTurnPriority(
+    const ours = withTurnPriority(
       withPriority(client, this.priority, waits),
       () => this.#turnPriority,
     );
+    this.#client = starts === undefined ? ours : withConversation(ours, () => this.#conversation);
     const utility = connection.utility ?? { client: connection.client };
     const onSlot = (to: ModelClient) =>
       utility.pool === undefined
@@ -3955,6 +3962,27 @@ export class SessionRuntime {
       // With a pool, the scheduler picks the slot for each request.
       ...(utility.pool !== undefined || utility.slot === undefined ? {} : { slot: utility.slot }),
     };
+  }
+
+  /**
+   * The conversation the session is in as it opens: the one it was in before, else its parent's
+   * for a fork made from the view that has now, else one of its own.
+   */
+  #findConversation(): string {
+    const { conversations } = this.#ctx;
+    const known = conversations.get(this.id);
+    if (known !== undefined) return known.key;
+    const { meta, compactions } = this.#writer.snapshot;
+    const parent = conversations.get(meta.forkedFrom?.sessionId ?? "");
+    // A subagent's copy is of the view as it is; another fork's may be of what was before.
+    const shared = this.#role?.fork != null || parent?.compactions === compactions;
+    return parent !== undefined && shared ? parent.key : `${this.id}#${compactions}`;
+  }
+
+  #setConversation(key: string): void {
+    const { compactions } = this.#writer.snapshot;
+    this.#conversation = key;
+    this.#ctx.conversations.set(this.id, { key, compactions });
   }
 
   #queued(position: number | null): void {

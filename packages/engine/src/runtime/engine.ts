@@ -253,6 +253,7 @@ export class Engine {
         }
         return scheduler;
       },
+      conversations: new Map(),
       gates: new BackgroundGates(options.backgroundWork),
       publish: (event) => {
         for (const listener of this.#listeners) {
