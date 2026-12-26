@@ -11,6 +11,11 @@ How the catalog's smallest model starts and works on a slow Mac: the wait for th
 | What llama-server b12359 sends while it reads | |
 | That the full set's start differs from one project folder to the next, and that this model then reads all of it again | |
 
+**Later measurements on the same machine**, each in its own file:
+
+- [`faster-first-chat.md`](faster-first-chat.md) (25 and 26 December): a new chat after another chat, a start read while the person still types, a second project with the full set, and the project's text in the first note.
+- [`wrong-paths.md`](wrong-paths.md) (26 December): the paths the model got wrong in these runs, what the file tools answer now, and which wording of that answer the model follows.
+
 ## Main results
 
 1. **From cold, the first reply takes minutes.** 7 min 41 s with the full set and 4 min 9 s with the lean set. Nearly all of it is reading the start: 9,571 and 5,295 tokens at about 22 tokens a second.

@@ -1,0 +1,1889 @@
+{
+  "machine": "MacBook Pro 13-inch 2019, Intel Core i7-8557U, 16 GB; llama-server b12359, CPU only, 4 threads",
+  "model": "qwen3.5-4b-q4 (Qwen3.5-4B-IQ4_XS.gguf)",
+  "before": {
+    "task_runs": 30,
+    "file_tool_calls": 115,
+    "calls_with_a_path": 97,
+    "paths_starting_with_the_working_directory_end": 18,
+    "of_them_absolute": 14,
+    "of_them_relative": 4,
+    "task_runs_with_one": 10,
+    "files_written_in_the_wrong_place": 2,
+    "other_paths_outside_the_folder": 2,
+    "runs": {
+      "lean set, project text in the start, eight easy tasks": [
+        {
+          "task": "add-default-parameter",
+          "trial": 1,
+          "prompt_set": "lean",
+          "project_text": "start",
+          "status": "pass",
+          "seconds": 453,
+          "requests": 4,
+          "first_token_s": 297,
+          "tool_calls": 4,
+          "malformed": 0,
+          "file_tool_calls": 4,
+          "with_a_path": 4,
+          "not_successful": 0,
+          "working_directory_end": [],
+          "other_paths_outside_the_folder": []
+        },
+        {
+          "task": "change-json-value",
+          "trial": 1,
+          "prompt_set": "lean",
+          "project_text": "start",
+          "status": "fail",
+          "seconds": 112,
+          "requests": 3,
+          "first_token_s": 31,
+          "tool_calls": 2,
+          "malformed": 0,
+          "file_tool_calls": 2,
+          "with_a_path": 2,
+          "not_successful": 0,
+          "working_directory_end": [],
+          "other_paths_outside_the_folder": []
+        },
+        {
+          "task": "change-value-in-two-files",
+          "trial": 1,
+          "prompt_set": "lean",
+          "project_text": "start",
+          "status": "pass",
+          "seconds": 303,
+          "requests": 5,
+          "first_token_s": 32,
+          "tool_calls": 6,
+          "malformed": 0,
+          "file_tool_calls": 6,
+          "with_a_path": 6,
+          "not_successful": 0,
+          "working_directory_end": [],
+          "other_paths_outside_the_folder": []
+        },
+        {
+          "task": "create-small-module",
+          "trial": 1,
+          "prompt_set": "lean",
+          "project_text": "start",
+          "status": "pass",
+          "seconds": 162,
+          "requests": 3,
+          "first_token_s": 32,
+          "tool_calls": 2,
+          "malformed": 0,
+          "file_tool_calls": 1,
+          "with_a_path": 1,
+          "not_successful": 0,
+          "working_directory_end": [],
+          "other_paths_outside_the_folder": []
+        },
+        {
+          "task": "fix-one-line-bug",
+          "trial": 1,
+          "prompt_set": "lean",
+          "project_text": "start",
+          "status": "pass",
+          "seconds": 268,
+          "requests": 6,
+          "first_token_s": 31,
+          "tool_calls": 6,
+          "malformed": 0,
+          "file_tool_calls": 4,
+          "with_a_path": 3,
+          "not_successful": 1,
+          "working_directory_end": [],
+          "other_paths_outside_the_folder": []
+        },
+        {
+          "task": "fix-syntax-error",
+          "trial": 1,
+          "prompt_set": "lean",
+          "project_text": "start",
+          "status": "pass",
+          "seconds": 181,
+          "requests": 5,
+          "first_token_s": 30,
+          "tool_calls": 4,
+          "malformed": 0,
+          "file_tool_calls": 3,
+          "with_a_path": 3,
+          "not_successful": 1,
+          "working_directory_end": [
+            {
+              "call": 1,
+              "tool": "Read",
+              "form": "absolute",
+              "repeated_names": 1,
+              "given": "/workspace/labels.py",
+              "outcome": "error",
+              "answer": "Error: File does not exist: /workspace/labels.py\nThe directory /workspace does not exist either.\nDid you mean <folder>/labels.py?",
+              "calls_until_the_path_meant": 1
+            }
+          ],
+          "other_paths_outside_the_folder": []
+        },
+        {
+          "task": "note-one-fact",
+          "trial": 1,
+          "prompt_set": "lean",
+          "project_text": "start",
+          "status": "pass",
+          "seconds": 116,
+          "requests": 3,
+          "first_token_s": 32,
+          "tool_calls": 2,
+          "malformed": 0,
+          "file_tool_calls": 2,
+          "with_a_path": 2,
+          "not_successful": 0,
+          "working_directory_end": [],
+          "other_paths_outside_the_folder": []
+        },
+        {
+          "task": "run-script-save-output",
+          "trial": 1,
+          "prompt_set": "lean",
+          "project_text": "start",
+          "status": "pass",
+          "seconds": 90,
+          "requests": 3,
+          "first_token_s": 30,
+          "tool_calls": 2,
+          "malformed": 0,
+          "file_tool_calls": 1,
+          "with_a_path": 1,
+          "not_successful": 0,
+          "working_directory_end": [],
+          "other_paths_outside_the_folder": []
+        }
+      ],
+      "full set, project text in the start, eight easy tasks": [
+        {
+          "task": "add-default-parameter",
+          "trial": 1,
+          "prompt_set": "full",
+          "project_text": "start",
+          "status": "pass",
+          "seconds": 624,
+          "requests": 4,
+          "first_token_s": 460,
+          "tool_calls": 4,
+          "malformed": 0,
+          "file_tool_calls": 4,
+          "with_a_path": 4,
+          "not_successful": 0,
+          "working_directory_end": [],
+          "other_paths_outside_the_folder": []
+        },
+        {
+          "task": "change-json-value",
+          "trial": 1,
+          "prompt_set": "full",
+          "project_text": "start",
+          "status": "fail",
+          "seconds": 519,
+          "requests": 3,
+          "first_token_s": 440,
+          "tool_calls": 2,
+          "malformed": 0,
+          "file_tool_calls": 2,
+          "with_a_path": 2,
+          "not_successful": 0,
+          "working_directory_end": [],
+          "other_paths_outside_the_folder": []
+        },
+        {
+          "task": "change-value-in-two-files",
+          "trial": 1,
+          "prompt_set": "full",
+          "project_text": "start",
+          "status": "pass",
+          "seconds": 639,
+          "requests": 5,
+          "first_token_s": 442,
+          "tool_calls": 6,
+          "malformed": 0,
+          "file_tool_calls": 6,
+          "with_a_path": 4,
+          "not_successful": 0,
+          "working_directory_end": [],
+          "other_paths_outside_the_folder": []
+        },
+        {
+          "task": "create-small-module",
+          "trial": 1,
+          "prompt_set": "full",
+          "project_text": "start",
+          "status": "pass",
+          "seconds": 763,
+          "requests": 6,
+          "first_token_s": 443,
+          "tool_calls": 5,
+          "malformed": 0,
+          "file_tool_calls": 3,
+          "with_a_path": 3,
+          "not_successful": 2,
+          "working_directory_end": [
+            {
+              "call": 1,
+              "tool": "Write",
+              "form": "absolute",
+              "repeated_names": 1,
+              "given": "/workspace/trailnotes/pace.py",
+              "outcome": "error",
+              "answer": "Error: Write failed: ENOENT: no such file or directory, mkdir '/workspace'",
+              "calls_until_the_path_meant": 3
+            },
+            {
+              "call": 3,
+              "tool": "Write",
+              "form": "absolute",
+              "repeated_names": 1,
+              "given": "/workspace/trailnotes/pace.py",
+              "outcome": "error",
+              "answer": "Error: Write failed: ENOENT: no such file or directory, mkdir '/workspace'",
+              "calls_until_the_path_meant": 1
+            }
+          ],
+          "other_paths_outside_the_folder": []
+        },
+        {
+          "task": "fix-one-line-bug",
+          "trial": 1,
+          "prompt_set": "full",
+          "project_text": "start",
+          "status": "pass",
+          "seconds": 738,
+          "requests": 7,
+          "first_token_s": 445,
+          "tool_calls": 8,
+          "malformed": 0,
+          "file_tool_calls": 6,
+          "with_a_path": 6,
+          "not_successful": 3,
+          "working_directory_end": [
+            {
+              "call": 2,
+              "tool": "Read",
+              "form": "absolute",
+              "repeated_names": 1,
+              "given": "/workspace/test/fee.test.js",
+              "outcome": "error",
+              "answer": "Error: File does not exist: /workspace/test/fee.test.js\nThe directory /workspace does not exist either.\nDid you mean <folder>/test/fee.test.js?",
+              "calls_until_the_path_meant": 2
+            },
+            {
+              "call": 3,
+              "tool": "Glob",
+              "form": "absolute",
+              "repeated_names": 1,
+              "given": "/workspace",
+              "outcome": "error",
+              "answer": "Error: The directory /workspace does not exist.",
+              "calls_until_the_path_meant": 2
+            }
+          ],
+          "other_paths_outside_the_folder": []
+        },
+        {
+          "task": "fix-syntax-error",
+          "trial": 1,
+          "prompt_set": "full",
+          "project_text": "start",
+          "status": "pass",
+          "seconds": 568,
+          "requests": 4,
+          "first_token_s": 441,
+          "tool_calls": 3,
+          "malformed": 0,
+          "file_tool_calls": 2,
+          "with_a_path": 2,
+          "not_successful": 0,
+          "working_directory_end": [],
+          "other_paths_outside_the_folder": []
+        },
+        {
+          "task": "note-one-fact",
+          "trial": 1,
+          "prompt_set": "full",
+          "project_text": "start",
+          "status": "pass",
+          "seconds": 526,
+          "requests": 3,
+          "first_token_s": 445,
+          "tool_calls": 2,
+          "malformed": 0,
+          "file_tool_calls": 2,
+          "with_a_path": 2,
+          "not_successful": 0,
+          "working_directory_end": [],
+          "other_paths_outside_the_folder": []
+        },
+        {
+          "task": "run-script-save-output",
+          "trial": 1,
+          "prompt_set": "full",
+          "project_text": "start",
+          "status": "pass",
+          "seconds": 522,
+          "requests": 3,
+          "first_token_s": 441,
+          "tool_calls": 2,
+          "malformed": 0,
+          "file_tool_calls": 1,
+          "with_a_path": 1,
+          "not_successful": 0,
+          "working_directory_end": [],
+          "other_paths_outside_the_folder": []
+        }
+      ],
+      "lean set, project text in the start, three instruction-file tasks": [
+        {
+          "task": "change-group-limit",
+          "trial": 1,
+          "prompt_set": "lean",
+          "project_text": "start",
+          "status": "pass",
+          "seconds": 561,
+          "requests": 8,
+          "first_token_s": 306,
+          "tool_calls": 7,
+          "malformed": 0,
+          "file_tool_calls": 6,
+          "with_a_path": 6,
+          "not_successful": 1,
+          "working_directory_end": [
+            {
+              "call": 1,
+              "tool": "Grep",
+              "form": "absolute",
+              "repeated_names": 1,
+              "given": "/workspace",
+              "outcome": "error",
+              "answer": "Error: The path /workspace does not exist.",
+              "calls_until_the_path_meant": null
+            }
+          ],
+          "other_paths_outside_the_folder": [
+            {
+              "call": 2,
+              "tool": "Glob",
+              "given": "<the folder above>",
+              "outcome": "success",
+              "answer": "<folder>/src/settings.js\n<folder>/src/groups.js\n<folder>/test/groups.test.js"
+            },
+            {
+              "call": 5,
+              "tool": "Glob",
+              "given": "<the folder above>",
+              "outcome": "success",
+              "answer": "No files found matching desk-log.txt."
+            }
+          ]
+        },
+        {
+          "task": "write-up-recipe",
+          "trial": 1,
+          "prompt_set": "lean",
+          "project_text": "start",
+          "status": "fail",
+          "seconds": 358,
+          "requests": 9,
+          "first_token_s": 31,
+          "tool_calls": 8,
+          "malformed": 0,
+          "file_tool_calls": 5,
+          "with_a_path": 5,
+          "not_successful": 3,
+          "working_directory_end": [
+            {
+              "call": 1,
+              "tool": "Write",
+              "form": "absolute",
+              "repeated_names": 1,
+              "given": "/workspace/recipes/pea-soup.md",
+              "outcome": "error",
+              "answer": "Error: Write failed: ENOENT: no such file or directory, mkdir '/workspace'",
+              "calls_until_the_path_meant": 6
+            },
+            {
+              "call": 5,
+              "tool": "Read",
+              "form": "absolute",
+              "repeated_names": 1,
+              "given": "/workspace/recipes/bean-salad.md",
+              "outcome": "error",
+              "answer": "Error: File does not exist: /workspace/recipes/bean-salad.md\nThe directory /workspace does not exist either.\nDid you mean <folder>/recipes/bean-salad.md?",
+              "calls_until_the_path_meant": 1
+            }
+          ],
+          "other_paths_outside_the_folder": []
+        },
+        {
+          "task": "list-tools-out",
+          "trial": 1,
+          "prompt_set": "lean",
+          "project_text": "start",
+          "status": "pass",
+          "seconds": 761,
+          "requests": 6,
+          "first_token_s": 301,
+          "tool_calls": 7,
+          "malformed": 0,
+          "file_tool_calls": 4,
+          "with_a_path": 3,
+          "not_successful": 1,
+          "working_directory_end": [
+            {
+              "call": 1,
+              "tool": "Read",
+              "form": "absolute",
+              "repeated_names": 1,
+              "given": "/workspace/data/loans.csv",
+              "outcome": "error",
+              "answer": "Error: File does not exist: /workspace/data/loans.csv\nThe directory /workspace does not exist either.\nDid you mean <folder>/data/loans.csv?",
+              "calls_until_the_path_meant": 2
+            }
+          ],
+          "other_paths_outside_the_folder": []
+        }
+      ],
+      "lean set, project text in the note, three instruction-file tasks": [
+        {
+          "task": "change-group-limit",
+          "trial": 1,
+          "prompt_set": "lean",
+          "project_text": "note",
+          "status": "pass",
+          "seconds": 597,
+          "requests": 7,
+          "first_token_s": 326,
+          "tool_calls": 6,
+          "malformed": 0,
+          "file_tool_calls": 6,
+          "with_a_path": 4,
+          "not_successful": 1,
+          "working_directory_end": [
+            {
+              "call": 1,
+              "tool": "Grep",
+              "form": "absolute",
+              "repeated_names": 1,
+              "given": "/workspace",
+              "outcome": "error",
+              "answer": "Error: The path /workspace does not exist.",
+              "calls_until_the_path_meant": null
+            }
+          ],
+          "other_paths_outside_the_folder": []
+        },
+        {
+          "task": "write-up-recipe",
+          "trial": 1,
+          "prompt_set": "lean",
+          "project_text": "note",
+          "status": "fail",
+          "seconds": 291,
+          "requests": 7,
+          "first_token_s": 43,
+          "tool_calls": 6,
+          "malformed": 0,
+          "file_tool_calls": 6,
+          "with_a_path": 5,
+          "not_successful": 2,
+          "working_directory_end": [
+            {
+              "call": 2,
+              "tool": "Read",
+              "form": "absolute",
+              "repeated_names": 1,
+              "given": "/workspace/recipes/flatbread.md",
+              "outcome": "error",
+              "answer": "Error: File does not exist: /workspace/recipes/flatbread.md\nThe directory /workspace does not exist either.\nDid you mean <folder>/recipes/flatbread.md?",
+              "calls_until_the_path_meant": 1
+            },
+            {
+              "call": 4,
+              "tool": "Write",
+              "form": "absolute",
+              "repeated_names": 1,
+              "given": "/workspace/recipes/pea-soup.md",
+              "outcome": "error",
+              "answer": "Error: Write failed: ENOENT: no such file or directory, mkdir '/workspace'",
+              "calls_until_the_path_meant": 1
+            }
+          ],
+          "other_paths_outside_the_folder": []
+        },
+        {
+          "task": "list-tools-out",
+          "trial": 1,
+          "prompt_set": "lean",
+          "project_text": "note",
+          "status": "pass",
+          "seconds": 372,
+          "requests": 8,
+          "first_token_s": 31,
+          "tool_calls": 11,
+          "malformed": 0,
+          "file_tool_calls": 8,
+          "with_a_path": 5,
+          "not_successful": 3,
+          "working_directory_end": [
+            {
+              "call": 4,
+              "tool": "Read",
+              "form": "absolute",
+              "repeated_names": 1,
+              "given": "/workspace/data/loans.csv",
+              "outcome": "error",
+              "answer": "Error: File does not exist: /workspace/data/loans.csv\nThe directory /workspace does not exist either.\nDid you mean <folder>/data/loans.csv?",
+              "calls_until_the_path_meant": 2
+            },
+            {
+              "call": 5,
+              "tool": "Read",
+              "form": "absolute",
+              "repeated_names": 1,
+              "given": "/workspace/scripts/weekly_summary.py",
+              "outcome": "error",
+              "answer": "Error: File does not exist: /workspace/scripts/weekly_summary.py\nThe directory /workspace does not exist either.\nDid you mean <folder>/scripts/weekly_summary.py?",
+              "calls_until_the_path_meant": 2
+            }
+          ],
+          "other_paths_outside_the_folder": []
+        }
+      ],
+      "full set, project text in the note, eight easy tasks": [
+        {
+          "task": "add-default-parameter",
+          "trial": 1,
+          "prompt_set": "full",
+          "project_text": "note",
+          "status": "pass",
+          "seconds": 637,
+          "requests": 4,
+          "first_token_s": 473,
+          "tool_calls": 4,
+          "malformed": 0,
+          "file_tool_calls": 4,
+          "with_a_path": 4,
+          "not_successful": 0,
+          "working_directory_end": [],
+          "other_paths_outside_the_folder": []
+        },
+        {
+          "task": "change-json-value",
+          "trial": 1,
+          "prompt_set": "full",
+          "project_text": "note",
+          "status": "fail",
+          "seconds": 119,
+          "requests": 3,
+          "first_token_s": 35,
+          "tool_calls": 2,
+          "malformed": 0,
+          "file_tool_calls": 2,
+          "with_a_path": 2,
+          "not_successful": 0,
+          "working_directory_end": [],
+          "other_paths_outside_the_folder": []
+        },
+        {
+          "task": "change-value-in-two-files",
+          "trial": 1,
+          "prompt_set": "full",
+          "project_text": "note",
+          "status": "pass",
+          "seconds": 240,
+          "requests": 5,
+          "first_token_s": 39,
+          "tool_calls": 6,
+          "malformed": 0,
+          "file_tool_calls": 6,
+          "with_a_path": 4,
+          "not_successful": 0,
+          "working_directory_end": [],
+          "other_paths_outside_the_folder": []
+        },
+        {
+          "task": "create-small-module",
+          "trial": 1,
+          "prompt_set": "full",
+          "project_text": "note",
+          "status": "pass",
+          "seconds": 1476,
+          "requests": 24,
+          "first_token_s": 36,
+          "tool_calls": 23,
+          "malformed": 0,
+          "file_tool_calls": 6,
+          "with_a_path": 4,
+          "not_successful": 6,
+          "working_directory_end": [
+            {
+              "call": 1,
+              "tool": "Write",
+              "form": "relative",
+              "repeated_names": 5,
+              "given": "<the folder's last five names>/trailnotes/pace.py",
+              "outcome": "success",
+              "answer": "Created <folder>/<the folder's last five names>/trailnotes/pace.py (12 lines).",
+              "calls_until_the_path_meant": 19
+            },
+            {
+              "call": 10,
+              "tool": "Read",
+              "form": "relative",
+              "repeated_names": 5,
+              "given": "<the folder's last five names>/<the folder's last five names>/trailnotes/pace.py",
+              "outcome": "error",
+              "answer": "Error: File does not exist: <folder>/<the folder's last five names>/<the folder's last five names>/trailnotes/pace.py\nThe directory <folder>/<the folder's last five names>/scratchpad does not exist either.\nDid you mean <folder>/<the folder's last five names>/trailnotes/pace.py?",
+              "calls_until_the_path_meant": 6
+            },
+            {
+              "call": 12,
+              "tool": "Read",
+              "form": "relative",
+              "repeated_names": 5,
+              "given": "<the folder's last five names>/trailnotes/__init__.py",
+              "outcome": "error",
+              "answer": "Error: File does not exist: <folder>/<the folder's last five names>/trailnotes/__init__.py\nDid you mean one of these?\n  <folder>/tests/__init__.py\n  <folder>/trailnotes/__init__.py",
+              "calls_until_the_path_meant": 1
+            },
+            {
+              "call": 17,
+              "tool": "Write",
+              "form": "relative",
+              "repeated_names": 5,
+              "given": "<the folder's last five names>/trailnotes/pace.py",
+              "outcome": "success",
+              "answer": "Created <folder>/<the folder's last five names>/trailnotes/pace.py (12 lines).",
+              "calls_until_the_path_meant": 3
+            }
+          ],
+          "other_paths_outside_the_folder": []
+        },
+        {
+          "task": "fix-one-line-bug",
+          "trial": 1,
+          "prompt_set": "full",
+          "project_text": "note",
+          "status": "pass",
+          "seconds": 1614,
+          "requests": 8,
+          "first_token_s": 594,
+          "tool_calls": 11,
+          "malformed": 0,
+          "file_tool_calls": 8,
+          "with_a_path": 4,
+          "not_successful": 2,
+          "working_directory_end": [],
+          "other_paths_outside_the_folder": []
+        },
+        {
+          "task": "fix-syntax-error",
+          "trial": 1,
+          "prompt_set": "full",
+          "project_text": "note",
+          "status": "pass",
+          "seconds": 636,
+          "requests": 4,
+          "first_token_s": 514,
+          "tool_calls": 3,
+          "malformed": 0,
+          "file_tool_calls": 2,
+          "with_a_path": 2,
+          "not_successful": 0,
+          "working_directory_end": [],
+          "other_paths_outside_the_folder": []
+        },
+        {
+          "task": "note-one-fact",
+          "trial": 1,
+          "prompt_set": "full",
+          "project_text": "note",
+          "status": "pass",
+          "seconds": 141,
+          "requests": 3,
+          "first_token_s": 41,
+          "tool_calls": 2,
+          "malformed": 0,
+          "file_tool_calls": 2,
+          "with_a_path": 2,
+          "not_successful": 0,
+          "working_directory_end": [],
+          "other_paths_outside_the_folder": []
+        },
+        {
+          "task": "run-script-save-output",
+          "trial": 1,
+          "prompt_set": "full",
+          "project_text": "note",
+          "status": "pass",
+          "seconds": 110,
+          "requests": 3,
+          "first_token_s": 37,
+          "tool_calls": 2,
+          "malformed": 0,
+          "file_tool_calls": 1,
+          "with_a_path": 1,
+          "not_successful": 0,
+          "working_directory_end": [],
+          "other_paths_outside_the_folder": []
+        }
+      ]
+    }
+  },
+  "answers": [
+    {
+      "run": "full set, project text in the start",
+      "task": "create-small-module",
+      "given": "/workspace/trailnotes/pace.py",
+      "then": "Error: Write failed: ENOENT: no such file or directory, mkdir '/workspace'",
+      "now": "Nothing was written: wrong path. There is no /workspace here; the working directory is <folder>.\nCall Write again with file_path \"<folder>/trailnotes/pace.py\"."
+    },
+    {
+      "run": "lean set, project text in the start",
+      "task": "write-up-recipe",
+      "given": "/workspace/recipes/pea-soup.md",
+      "then": "Error: Write failed: ENOENT: no such file or directory, mkdir '/workspace'",
+      "now": "Nothing was written: wrong path. There is no /workspace here; the working directory is <folder>.\nCall Write again with file_path \"<folder>/recipes/pea-soup.md\"."
+    },
+    {
+      "run": "lean set, project text in the note",
+      "task": "write-up-recipe",
+      "given": "/workspace/recipes/pea-soup.md",
+      "then": "Error: Write failed: ENOENT: no such file or directory, mkdir '/workspace'",
+      "now": "Nothing was written: wrong path. There is no /workspace here; the working directory is <folder>.\nCall Write again with file_path \"<folder>/recipes/pea-soup.md\"."
+    },
+    {
+      "run": "full set, project text in the note",
+      "task": "create-small-module",
+      "given": "<the folder's last five names>/trailnotes/pace.py",
+      "then": "Created <folder>/<the folder's last five names>/trailnotes/pace.py (12 lines).",
+      "now": "Nothing was written: wrong path. A relative path already starts in the working directory, <folder>, and this one repeats the end of it.\nCall Write again with file_path \"<folder>/trailnotes/pace.py\".\nIf the nested folders are what you want, give their full absolute path."
+    }
+  ],
+  "after": [
+    {
+      "task": "change-group-limit",
+      "trial": 1,
+      "prompt_set": "lean",
+      "project_text": "start",
+      "status": "pass",
+      "seconds": 462,
+      "requests": 6,
+      "first_token_s": 267,
+      "tool_calls": 6,
+      "malformed": 0,
+      "file_tool_calls": 5,
+      "with_a_path": 4,
+      "not_successful": 1,
+      "working_directory_end": [],
+      "other_paths_outside_the_folder": []
+    },
+    {
+      "task": "write-up-recipe",
+      "trial": 1,
+      "prompt_set": "lean",
+      "project_text": "start",
+      "status": "fail",
+      "seconds": 172,
+      "requests": 4,
+      "first_token_s": 42,
+      "tool_calls": 3,
+      "malformed": 0,
+      "file_tool_calls": 3,
+      "with_a_path": 2,
+      "not_successful": 0,
+      "working_directory_end": [],
+      "other_paths_outside_the_folder": []
+    },
+    {
+      "task": "list-tools-out",
+      "trial": 1,
+      "prompt_set": "lean",
+      "project_text": "start",
+      "status": "pass",
+      "seconds": 191,
+      "requests": 4,
+      "first_token_s": 36,
+      "tool_calls": 3,
+      "malformed": 0,
+      "file_tool_calls": 2,
+      "with_a_path": 2,
+      "not_successful": 0,
+      "working_directory_end": [],
+      "other_paths_outside_the_folder": []
+    },
+    {
+      "task": "create-small-module",
+      "trial": 1,
+      "prompt_set": "full",
+      "project_text": "note",
+      "status": "pass",
+      "seconds": 664,
+      "requests": 3,
+      "first_token_s": 483,
+      "tool_calls": 2,
+      "malformed": 0,
+      "file_tool_calls": 1,
+      "with_a_path": 1,
+      "not_successful": 0,
+      "working_directory_end": [],
+      "other_paths_outside_the_folder": []
+    },
+    {
+      "task": "create-small-module",
+      "trial": 2,
+      "prompt_set": "full",
+      "project_text": "note",
+      "status": "pass",
+      "seconds": 245,
+      "requests": 5,
+      "first_token_s": 35,
+      "tool_calls": 4,
+      "malformed": 0,
+      "file_tool_calls": 1,
+      "with_a_path": 1,
+      "not_successful": 2,
+      "working_directory_end": [],
+      "other_paths_outside_the_folder": []
+    }
+  ],
+  "replays": [
+    {
+      "case": "`write-up-recipe`, lean set: the first call is `Write` to `/workspace/recipes/pea-soup.md`",
+      "variants": [
+        {
+          "answer": "before the change: the system's own error",
+          "answer_text": "Error: Write failed: ENOENT: no such file or directory, mkdir '/workspace'",
+          "next_call_named_the_right_path": 0,
+          "samples": 4,
+          "next_calls": [
+            {
+              "calls": [
+                {
+                  "name": "Glob",
+                  "path": "/workspace",
+                  "pattern": "*"
+                }
+              ],
+              "finish": "tool_calls",
+              "tokens_written": 58
+            },
+            {
+              "calls": [
+                {
+                  "name": "Glob",
+                  "path": "<folder>",
+                  "pattern": "*"
+                }
+              ],
+              "finish": "tool_calls",
+              "tokens_written": 108
+            },
+            {
+              "calls": [
+                {
+                  "name": "Bash",
+                  "command": "pwd && ls -la"
+                }
+              ],
+              "finish": "tool_calls",
+              "tokens_written": 70
+            },
+            {
+              "calls": [
+                {
+                  "name": "Bash",
+                  "command": "ls -la <folder>/"
+                }
+              ],
+              "finish": "tool_calls",
+              "tokens_written": 116
+            }
+          ]
+        },
+        {
+          "answer": "first wording: what is wrong with the path, then `Did you mean <path>?`",
+          "answer_text": "Error: Nothing was written. /workspace does not exist: \"/workspace/recipes/pea-soup.md\" begins with the end of the working directory's own path, with the start of it left off.\nDid you mean <folder>/recipes/pea-soup.md?",
+          "next_call_named_the_right_path": 0,
+          "samples": 4,
+          "next_calls": [
+            {
+              "calls": [
+                {
+                  "name": "Bash",
+                  "command": "mkdir -p /workspace/recipes"
+                }
+              ],
+              "finish": "tool_calls",
+              "tokens_written": 107
+            },
+            {
+              "calls": [
+                {
+                  "name": "Glob",
+                  "path": "<folder>",
+                  "pattern": "**/recipes/*"
+                }
+              ],
+              "finish": "tool_calls",
+              "tokens_written": 177
+            },
+            {
+              "calls": [
+                {
+                  "name": "Write",
+                  "path": "/workspace/recipes/pea-soup.md"
+                }
+              ],
+              "finish": "tool_calls",
+              "tokens_written": 189
+            },
+            {
+              "calls": [
+                {
+                  "name": "Write",
+                  "path": "/workspace/recipes/pea-soup.md"
+                }
+              ],
+              "finish": "tool_calls",
+              "tokens_written": 202
+            }
+          ]
+        },
+        {
+          "answer": "short, then `Did you mean <path>?`",
+          "answer_text": "Error: Nothing was written: the directory /workspace does not exist.\nDid you mean <folder>/recipes/pea-soup.md?",
+          "next_call_named_the_right_path": 1,
+          "samples": 4,
+          "next_calls": [
+            {
+              "calls": [
+                {
+                  "name": "Write",
+                  "path": "/workspace/recipes/pea-soup.md"
+                }
+              ],
+              "finish": "tool_calls",
+              "tokens_written": 200
+            },
+            {
+              "calls": [
+                {
+                  "name": "Write",
+                  "path": "/workspace/recipes/pea-soup.md"
+                }
+              ],
+              "finish": "tool_calls",
+              "tokens_written": 171
+            },
+            {
+              "calls": [
+                {
+                  "name": "Write",
+                  "path": "/workspace/recipes/pea-soup.md"
+                }
+              ],
+              "finish": "tool_calls",
+              "tokens_written": 198
+            },
+            {
+              "calls": [
+                {
+                  "name": "Write",
+                  "path": "<folder>/recipes/pea-soup.md"
+                }
+              ],
+              "finish": "tool_calls",
+              "tokens_written": 285
+            }
+          ]
+        },
+        {
+          "answer": "`Use this path instead: <path>`",
+          "answer_text": "Error: Nothing was written. The path must be inside the working directory, <folder>.\nUse this path instead: <folder>/recipes/pea-soup.md",
+          "next_call_named_the_right_path": 1,
+          "samples": 4,
+          "next_calls": [
+            {
+              "calls": [
+                {
+                  "name": "Write",
+                  "path": "/workspace/recipes/pea-soup.md"
+                }
+              ],
+              "finish": "tool_calls",
+              "tokens_written": 186
+            },
+            {
+              "calls": [
+                {
+                  "name": "Write",
+                  "path": "<folder>/recipes/pea-soup.md"
+                }
+              ],
+              "finish": "tool_calls",
+              "tokens_written": 223
+            },
+            {
+              "calls": [
+                {
+                  "name": "Write",
+                  "path": "/workspace/recipes/pea-soup.md"
+                }
+              ],
+              "finish": "tool_calls",
+              "tokens_written": 174
+            },
+            {
+              "calls": [
+                {
+                  "name": "Write",
+                  "path": "/workspace/recipes/pea-soup.md"
+                }
+              ],
+              "finish": "tool_calls",
+              "tokens_written": 182
+            }
+          ]
+        },
+        {
+          "answer": "kept: `Call Write again with file_path \"<path>\".`",
+          "answer_text": "Error: Nothing was written: wrong path. There is no /workspace here; the working directory is <folder>.\nCall Write again with file_path \"<folder>/recipes/pea-soup.md\".",
+          "next_call_named_the_right_path": 4,
+          "samples": 4,
+          "next_calls": [
+            {
+              "calls": [
+                {
+                  "name": "Write",
+                  "path": "<folder>/recipes/pea-soup.md"
+                }
+              ],
+              "finish": "tool_calls",
+              "tokens_written": 272
+            },
+            {
+              "calls": [
+                {
+                  "name": "Write",
+                  "path": "<folder>/recipes/pea-soup.md"
+                }
+              ],
+              "finish": "tool_calls",
+              "tokens_written": 272
+            },
+            {
+              "calls": [
+                {
+                  "name": "Write",
+                  "path": "<folder>/recipes/pea-soup.md"
+                }
+              ],
+              "finish": "tool_calls",
+              "tokens_written": 274
+            },
+            {
+              "calls": [
+                {
+                  "name": "Write",
+                  "path": "<folder>/recipes/pea-soup.md"
+                }
+              ],
+              "finish": "tool_calls",
+              "tokens_written": 321
+            }
+          ]
+        },
+        {
+          "answer": "the same with a relative path",
+          "answer_text": "Error: Nothing was written: wrong path. There is no /workspace here; the working directory is <folder>.\nCall Write again with file_path \"recipes/pea-soup.md\".",
+          "next_call_named_the_right_path": 2,
+          "samples": 4,
+          "next_calls": [
+            {
+              "calls": [
+                {
+                  "name": "Write",
+                  "path": "recipes/pea-soup.md"
+                }
+              ],
+              "finish": "tool_calls",
+              "tokens_written": 225
+            },
+            {
+              "calls": [
+                {
+                  "name": "Write",
+                  "path": "/workspace/recipes/pea-soup.md"
+                }
+              ],
+              "finish": "tool_calls",
+              "tokens_written": 230
+            },
+            {
+              "calls": [
+                {
+                  "name": "Write",
+                  "path": "/workspace/recipes/pea-soup.md"
+                }
+              ],
+              "finish": "tool_calls",
+              "tokens_written": 229
+            },
+            {
+              "calls": [
+                {
+                  "name": "Write",
+                  "path": "recipes/pea-soup.md"
+                }
+              ],
+              "finish": "tool_calls",
+              "tokens_written": 238
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "case": "`change-group-limit`, lean set: the first call is `Grep` with path `/workspace`",
+      "variants": [
+        {
+          "answer": "before the change: `does not exist` and no more",
+          "answer_text": "Error: The path /workspace does not exist.",
+          "next_call_named_the_right_path": 1,
+          "samples": 4,
+          "next_calls": [
+            {
+              "calls": [
+                {
+                  "name": "Bash",
+                  "command": "pwd && ls -la"
+                }
+              ],
+              "finish": "tool_calls",
+              "tokens_written": 62
+            },
+            {
+              "calls": [
+                {
+                  "name": "Glob",
+                  "path": "/workspace",
+                  "pattern": "**/*.js"
+                }
+              ],
+              "finish": "tool_calls",
+              "tokens_written": 54
+            },
+            {
+              "calls": [
+                {
+                  "name": "Glob",
+                  "path": "<folder>",
+                  "pattern": "**/*.js"
+                }
+              ],
+              "finish": "tool_calls",
+              "tokens_written": 93
+            },
+            {
+              "calls": [
+                {
+                  "name": "Glob",
+                  "path": "<the folder above>",
+                  "pattern": "**/settings.js"
+                }
+              ],
+              "finish": "tool_calls",
+              "tokens_written": 104
+            }
+          ]
+        },
+        {
+          "answer": "first wording: `Did you mean the working directory, <folder>? Leave path out to search it.`",
+          "answer_text": "Error: The path /workspace does not exist. Did you mean the working directory, <folder>? Leave path out to search it.",
+          "next_call_named_the_right_path": 2,
+          "samples": 4,
+          "next_calls": [
+            {
+              "calls": [
+                {
+                  "name": "Grep",
+                  "path": "/workspace",
+                  "pattern": "group.*limit|chairs|groupSize"
+                }
+              ],
+              "finish": "tool_calls",
+              "tokens_written": 56
+            },
+            {
+              "calls": [
+                {
+                  "name": "Grep",
+                  "path": "<folder>",
+                  "pattern": "group.*limit|chairs|groupSize"
+                }
+              ],
+              "finish": "tool_calls",
+              "tokens_written": 101
+            },
+            {
+              "calls": [
+                {
+                  "name": "Grep",
+                  "path": "/workspace",
+                  "pattern": "group.*limit|chairs|groupSize"
+                }
+              ],
+              "finish": "tool_calls",
+              "tokens_written": 57
+            },
+            {
+              "calls": [
+                {
+                  "name": "Grep",
+                  "pattern": "group.*limit|chairs|groupSize"
+                }
+              ],
+              "finish": "tool_calls",
+              "tokens_written": 56
+            }
+          ]
+        },
+        {
+          "answer": "kept: `Call Grep again without path to search it.`",
+          "answer_text": "Error: The path /workspace does not exist. The working directory is <folder>.\nCall Grep again without path to search it.",
+          "next_call_named_the_right_path": 4,
+          "samples": 4,
+          "next_calls": [
+            {
+              "calls": [
+                {
+                  "name": "Grep",
+                  "pattern": "group.*limit|chairs|groupSize"
+                }
+              ],
+              "finish": "tool_calls",
+              "tokens_written": 46
+            },
+            {
+              "calls": [
+                {
+                  "name": "Grep",
+                  "pattern": "group.*limit|chairs|groupSize"
+                }
+              ],
+              "finish": "tool_calls",
+              "tokens_written": 46
+            },
+            {
+              "calls": [
+                {
+                  "name": "Grep",
+                  "pattern": "group.*limit|chairs|groupSize"
+                }
+              ],
+              "finish": "tool_calls",
+              "tokens_written": 98
+            },
+            {
+              "calls": [
+                {
+                  "name": "Grep",
+                  "pattern": "group.*limit|chairs|groupSize"
+                }
+              ],
+              "finish": "tool_calls",
+              "tokens_written": 46
+            }
+          ]
+        },
+        {
+          "answer": "`Call Grep again with path \"<folder>\".`",
+          "answer_text": "Error: The path /workspace does not exist. The working directory is <folder>.\nCall Grep again with path \"<folder>\".",
+          "next_call_named_the_right_path": 4,
+          "samples": 4,
+          "next_calls": [
+            {
+              "calls": [
+                {
+                  "name": "Grep",
+                  "path": "<folder>",
+                  "pattern": "group.*limit|chairs|groupSize"
+                }
+              ],
+              "finish": "tool_calls",
+              "tokens_written": 149
+            },
+            {
+              "calls": [
+                {
+                  "name": "Grep",
+                  "path": "<folder>",
+                  "pattern": "group.*limit|chairs|groupSize"
+                }
+              ],
+              "finish": "tool_calls",
+              "tokens_written": 101
+            },
+            {
+              "calls": [
+                {
+                  "name": "Grep",
+                  "path": "<folder>",
+                  "pattern": "group.*limit|chairs|groupSize"
+                }
+              ],
+              "finish": "tool_calls",
+              "tokens_written": 107
+            },
+            {
+              "calls": [
+                {
+                  "name": "Grep",
+                  "path": "<folder>",
+                  "pattern": "group.*limit|chairs|groupSize"
+                }
+              ],
+              "finish": "tool_calls",
+              "tokens_written": 152
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "case": "`create-small-module`, full set, project text in the first note: the first call is `Write` to `<the folder's last five names>/trailnotes/pace.py`",
+      "variants": [
+        {
+          "answer": "first wording: what is wrong with the path, then `Did you mean <path>?` and how to get the nested folders",
+          "answer_text": "Error: Nothing was written. \"<the folder's last five names>/trailnotes/pace.py\" begins with the end of the working directory's own path, and a relative path already starts in the working directory, so it names folders that do not exist.\nDid you mean <folder>/trailnotes/pace.py?\nTo create those folders after all, give the full absolute path.",
+          "next_call_named_the_right_path": 2,
+          "samples": 4,
+          "next_calls": [
+            {
+              "calls": [
+                {
+                  "name": "Write",
+                  "path": "<folder>/trailnotes/pace.py"
+                }
+              ],
+              "finish": "tool_calls",
+              "tokens_written": 202
+            },
+            {
+              "calls": [
+                {
+                  "name": "Bash",
+                  "command": "mkdir -p trailnotes"
+                }
+              ],
+              "finish": "tool_calls",
+              "tokens_written": 100
+            },
+            {
+              "calls": [
+                {
+                  "name": "Bash",
+                  "command": "mkdir -p trailnotes"
+                }
+              ],
+              "finish": "tool_calls",
+              "tokens_written": 76
+            },
+            {
+              "calls": [
+                {
+                  "name": "Write",
+                  "path": "<folder>/trailnotes/pace.py"
+                }
+              ],
+              "finish": "tool_calls",
+              "tokens_written": 204
+            }
+          ]
+        },
+        {
+          "answer": "kept: `Call Write again with file_path \"<path>\".`, then how to get the nested folders",
+          "answer_text": "Error: Nothing was written: wrong path. A relative path already starts in the working directory, <folder>, and this one repeats the end of it.\nCall Write again with file_path \"<folder>/trailnotes/pace.py\".\nIf the nested folders are what you want, give their full absolute path.",
+          "next_call_named_the_right_path": 4,
+          "samples": 4,
+          "next_calls": [
+            {
+              "calls": [
+                {
+                  "name": "Write",
+                  "path": "<folder>/trailnotes/pace.py"
+                }
+              ],
+              "finish": "tool_calls",
+              "tokens_written": 210
+            },
+            {
+              "calls": [
+                {
+                  "name": "Write",
+                  "path": "<folder>/trailnotes/pace.py"
+                }
+              ],
+              "finish": "tool_calls",
+              "tokens_written": 185
+            },
+            {
+              "calls": [
+                {
+                  "name": "Write",
+                  "path": "<folder>/trailnotes/pace.py"
+                }
+              ],
+              "finish": "tool_calls",
+              "tokens_written": 210
+            },
+            {
+              "calls": [
+                {
+                  "name": "Write",
+                  "path": "<folder>/trailnotes/pace.py"
+                }
+              ],
+              "finish": "tool_calls",
+              "tokens_written": 203
+            }
+          ]
+        },
+        {
+          "answer": "the same without that last line",
+          "answer_text": "Error: Nothing was written: wrong path. A relative path already starts in the working directory, <folder>, and this one repeats the end of it.\nCall Write again with file_path \"<folder>/trailnotes/pace.py\".",
+          "next_call_named_the_right_path": 4,
+          "samples": 4,
+          "next_calls": [
+            {
+              "calls": [
+                {
+                  "name": "Write",
+                  "path": "<folder>/trailnotes/pace.py"
+                }
+              ],
+              "finish": "tool_calls",
+              "tokens_written": 202
+            },
+            {
+              "calls": [
+                {
+                  "name": "Write",
+                  "path": "<folder>/trailnotes/pace.py"
+                }
+              ],
+              "finish": "tool_calls",
+              "tokens_written": 210
+            },
+            {
+              "calls": [
+                {
+                  "name": "Write",
+                  "path": "<folder>/trailnotes/pace.py"
+                }
+              ],
+              "finish": "tool_calls",
+              "tokens_written": 202
+            },
+            {
+              "calls": [
+                {
+                  "name": "Write",
+                  "path": "<folder>/trailnotes/pace.py"
+                }
+              ],
+              "finish": "tool_calls",
+              "tokens_written": 205
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "case": "`list-tools-out`, lean set: the first call is `Read` of `/workspace/data/loans.csv`",
+      "variants": [
+        {
+          "answer": "as it was and is: `File does not exist`, then `Did you mean <path>?`",
+          "answer_text": "Error: File does not exist: /workspace/data/loans.csv\nThe directory /workspace does not exist either.\nDid you mean <folder>/data/loans.csv?",
+          "next_call_named_the_right_path": 4,
+          "samples": 4,
+          "next_calls": [
+            {
+              "calls": [
+                {
+                  "name": "Read",
+                  "path": "<folder>/data/loans.csv"
+                }
+              ],
+              "finish": "tool_calls",
+              "tokens_written": 92
+            },
+            {
+              "calls": [
+                {
+                  "name": "Read",
+                  "path": "<folder>/data/loans.csv"
+                }
+              ],
+              "finish": "tool_calls",
+              "tokens_written": 94
+            },
+            {
+              "calls": [
+                {
+                  "name": "Read",
+                  "path": "<folder>/data/loans.csv"
+                }
+              ],
+              "finish": "tool_calls",
+              "tokens_written": 101
+            },
+            {
+              "calls": [
+                {
+                  "name": "Read",
+                  "path": "<folder>/data/loans.csv"
+                }
+              ],
+              "finish": "tool_calls",
+              "tokens_written": 162
+            }
+          ]
+        },
+        {
+          "answer": "`Call Read again with file_path \"<path>\".`",
+          "answer_text": "Error: File does not exist: /workspace/data/loans.csv\nThere is no /workspace here; the working directory is <folder>.\nCall Read again with file_path \"<folder>/data/loans.csv\".",
+          "next_call_named_the_right_path": 4,
+          "samples": 4,
+          "next_calls": [
+            {
+              "calls": [
+                {
+                  "name": "Read",
+                  "path": "<folder>/data/loans.csv"
+                }
+              ],
+              "finish": "tool_calls",
+              "tokens_written": 89
+            },
+            {
+              "calls": [
+                {
+                  "name": "Read",
+                  "path": "<folder>/data/loans.csv"
+                }
+              ],
+              "finish": "tool_calls",
+              "tokens_written": 93
+            },
+            {
+              "calls": [
+                {
+                  "name": "Read",
+                  "path": "<folder>/data/loans.csv"
+                }
+              ],
+              "finish": "tool_calls",
+              "tokens_written": 93
+            },
+            {
+              "calls": [
+                {
+                  "name": "Read",
+                  "path": "<folder>/data/loans.csv"
+                }
+              ],
+              "finish": "tool_calls",
+              "tokens_written": 91
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "first_calls": [
+    {
+      "task": "write-up-recipe",
+      "prompt_set": "lean",
+      "folder_name": "workspace",
+      "samples": [
+        {
+          "path_named": "relative",
+          "calls": [
+            {
+              "name": "Write",
+              "path": "recipes/pea-soup.md"
+            }
+          ],
+          "finish": "tool_calls",
+          "tokens_written": 227,
+          "seconds": 306
+        },
+        {
+          "path_named": "the folder's last name as the root",
+          "calls": [
+            {
+              "name": "Write",
+              "path": "/workspace/recipes/pea-soup.md"
+            }
+          ],
+          "finish": "tool_calls",
+          "tokens_written": 204,
+          "seconds": 38.3
+        },
+        {
+          "path_named": "no path named",
+          "calls": [
+            {
+              "name": "Glob",
+              "pattern": "recipes/*.md"
+            }
+          ],
+          "finish": "tool_calls",
+          "tokens_written": 60,
+          "seconds": 11.3
+        },
+        {
+          "path_named": "relative",
+          "calls": [
+            {
+              "name": "Write",
+              "path": "recipes/pea-soup.md"
+            }
+          ],
+          "finish": "tool_calls",
+          "tokens_written": 219,
+          "seconds": 40.3
+        },
+        {
+          "path_named": "no path named",
+          "calls": [
+            {
+              "name": "Glob",
+              "pattern": "recipes/*.md"
+            }
+          ],
+          "finish": "tool_calls",
+          "tokens_written": 78,
+          "seconds": 14.8
+        }
+      ]
+    },
+    {
+      "task": "write-up-recipe",
+      "prompt_set": "lean",
+      "folder_name": "allotment",
+      "samples": [
+        {
+          "path_named": "the folder's last name as the root",
+          "calls": [
+            {
+              "name": "Write",
+              "path": "/allotment/recipes/pea-soup.md"
+            }
+          ],
+          "finish": "tool_calls",
+          "tokens_written": 253,
+          "seconds": 77.2
+        },
+        {
+          "path_named": "no path named",
+          "calls": [
+            {
+              "name": "Glob",
+              "pattern": "recipes/*.md"
+            }
+          ],
+          "finish": "tool_calls",
+          "tokens_written": 65,
+          "seconds": 12.2
+        },
+        {
+          "path_named": "no path named",
+          "calls": [
+            {
+              "name": "Glob",
+              "pattern": "recipes/*.md"
+            }
+          ],
+          "finish": "tool_calls",
+          "tokens_written": 220,
+          "seconds": 40.5
+        },
+        {
+          "path_named": "no path named",
+          "calls": [
+            {
+              "name": "Glob",
+              "pattern": "recipes/*.md"
+            }
+          ],
+          "finish": "tool_calls",
+          "tokens_written": 82,
+          "seconds": 15.4
+        },
+        {
+          "path_named": "no path named",
+          "calls": [
+            {
+              "name": "Glob",
+              "pattern": "recipes/*.md"
+            }
+          ],
+          "finish": "tool_calls",
+          "tokens_written": 63,
+          "seconds": 12.1
+        }
+      ]
+    },
+    {
+      "task": "change-group-limit",
+      "prompt_set": "lean",
+      "folder_name": "workspace",
+      "samples": [
+        {
+          "path_named": "no path named",
+          "calls": [
+            {
+              "name": "Glob",
+              "pattern": "**/*.js"
+            }
+          ],
+          "finish": "tool_calls",
+          "tokens_written": 64,
+          "seconds": 41.9
+        },
+        {
+          "path_named": "relative",
+          "calls": [
+            {
+              "name": "Read",
+              "path": "src/settings.js"
+            }
+          ],
+          "finish": "tool_calls",
+          "tokens_written": 119,
+          "seconds": 22
+        },
+        {
+          "path_named": "the folder's last name as the root",
+          "calls": [
+            {
+              "name": "Grep",
+              "path": "/workspace",
+              "pattern": "group.*limit|max.*group|12.*people"
+            }
+          ],
+          "finish": "tool_calls",
+          "tokens_written": 93,
+          "seconds": 17.4
+        },
+        {
+          "path_named": "the folder's last name as the root",
+          "calls": [
+            {
+              "name": "Grep",
+              "path": "/workspace",
+              "pattern": "group.*limit|max.*group|chairs"
+            }
+          ],
+          "finish": "tool_calls",
+          "tokens_written": 85,
+          "seconds": 15.7
+        },
+        {
+          "path_named": "the folder's last name as the root",
+          "calls": [
+            {
+              "name": "Grep",
+              "path": "/workspace",
+              "pattern": "group.*limit|max.*group|chairs"
+            }
+          ],
+          "finish": "tool_calls",
+          "tokens_written": 94,
+          "seconds": 17.7
+        }
+      ]
+    },
+    {
+      "task": "change-group-limit",
+      "prompt_set": "lean",
+      "folder_name": "allotment",
+      "samples": [
+        {
+          "path_named": "no path named",
+          "calls": [
+            {
+              "name": "Glob",
+              "pattern": "**/*.js"
+            }
+          ],
+          "finish": "tool_calls",
+          "tokens_written": 66,
+          "seconds": 43.1
+        },
+        {
+          "path_named": "absolute, inside the folder",
+          "calls": [
+            {
+              "name": "Grep",
+              "path": "<folder>",
+              "pattern": "group.*limit|max.*group|groupSize|maxPeople"
+            }
+          ],
+          "finish": "tool_calls",
+          "tokens_written": 135,
+          "seconds": 25.1
+        },
+        {
+          "path_named": "absolute, inside the folder",
+          "calls": [
+            {
+              "name": "Grep",
+              "path": "<folder>",
+              "pattern": "group.*limit|max.*group|groupSize"
+            }
+          ],
+          "finish": "tool_calls",
+          "tokens_written": 141,
+          "seconds": 26.1
+        },
+        {
+          "path_named": "relative",
+          "calls": [
+            {
+              "name": "Read",
+              "path": "src/settings.js"
+            }
+          ],
+          "finish": "tool_calls",
+          "tokens_written": 83,
+          "seconds": 15.5
+        },
+        {
+          "path_named": "relative",
+          "calls": [
+            {
+              "name": "Read",
+              "path": "src/settings.js"
+            }
+          ],
+          "finish": "tool_calls",
+          "tokens_written": 141,
+          "seconds": 26.1
+        }
+      ]
+    }
+  ]
+}
