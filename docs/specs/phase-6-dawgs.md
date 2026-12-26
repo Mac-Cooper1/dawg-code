@@ -103,7 +103,7 @@ Read from the code on main, 2026-12-09. The lines on scheduled tasks, filters an
 - **Reads never ask** in `default` mode. Writes outside the working directories always ask.
 - **One conversation slot.** The bundled runtime starts with `twoSlotLayout` (models `runtime/args.ts`): slot 0 for every conversation, slot 1 for side requests. `SlotScheduler` (engine `model/slots.ts`) is first come, first served, per request, with no priorities and no preemption. Two conversations on one slot evict each other's prompt cache. `AgentSeats` never refuses a main conversation.
 - **A waiting conversation lends its seat.** While a turn waits on its foreground subagents it makes no requests, so one of them runs on its slot (engine `agents/seats.ts`). With one slot, a foreground subagent runs in its parent's place.
-- **Prompt caches on disk.** `warmPrefix`, `saveSlot` and `restoreSlot` exist (models `runtime/cache.ts`). The engine does not call them yet.
+- **Prompt caches on disk.** `warmPrefix`, `saveSlot` and `restoreSlot` exist (models `runtime/cache.ts`). The engine does not call them yet (since 2026-12-25 it saves and restores a conversation's start: milestone 11).
 - **No budgets** beyond `maxRequestsPerTurn` (200) and an agent's `maxTurns`. No limit on time, tokens or disk.
 - **Events belong to sessions.** Every event has a `sessionId` and a `seq`, and a connection gets events only for sessions it has open (engine `host/host.ts`).
 - **Nobody watching.** A session no connection holds is closed when idle, or after 10 minutes (`DEFAULT_DETACH_GRACE_MS`). A client that cannot show prompts gets every ask refused.
@@ -1043,7 +1043,9 @@ Left:
 
 #### Milestone 11: slots and parked caches
 
-Not built yet. These numbers are for its design, from a Mac mini (M4, 16 GB, Qwen3.8 27B at 2 bits; `docs/measurements/mac-mini`). It is not the reference Mac: the times are that machine's, and only the order between them carries over.
+**Built 2026-12-25: a conversation's start.** The system message and tool definitions are saved to disk the first time they are read, and restored into a slot nothing has run on since the server loaded the model (`docs/specs/phase-2-engine-core.md`, "Saved starts"). A dawg's prefix is a start like any other. **Still open: a change of conversation on a slot**, which is parked caches: saving what a slot holds before another conversation takes it, and restoring over a slot in use. Until then the second conversation after a launch reads its start even when it has a file.
+
+The rest is not built yet. These numbers are for its design, from a Mac mini (M4, 16 GB, Qwen3.8 27B at 2 bits; `docs/measurements/mac-mini`). It is not the reference Mac: the times are that machine's, and only the order between them carries over.
 
 - **A change of speaker on one slot**, with a prefix of 5k to 20k tokens and 200 new ones, took about 4–5 s from a slot saved to disk, 9–18 s from the RAM cache, and 88–368 s from nothing. So a saved prefix is worth building. The restores were probably read from macOS's file cache; one long after the save will be slower.
 - **A slot reading a prompt nearly stops the others.** Generation beside it fell from 8.1 tokens a second to 0.03, with pauses of up to 39 s. A slot of its own keeps a background run's cache, but does not keep it out of the person's way while it reads: that still needs the preemption of milestone 10. With both generating, each got about 5.2.

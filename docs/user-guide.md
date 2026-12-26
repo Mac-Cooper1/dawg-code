@@ -160,6 +160,14 @@ Text you send from the composer while a card is open answers that card: it denie
 
 You can quit even in the middle of a turn. When Dawg Code opens again, every session comes back with its transcript, cards still waiting, your unsent draft and your queued messages. Queued messages come back held, so nothing is sent until you choose Send now. Images in unsent messages are not kept; the message says so.
 
+### The first reply with a model
+
+Before its first reply a model reads dawg's instructions and a description of every tool it may use. On a fast Mac that takes seconds, and on a slow one minutes. Dawg Code saves the result the first time and puts it back after that: when you reopen the app, when a model is loaded again, and after an idle unload. While the first read runs, the session says "Reading its instructions for the first time."
+
+- **A saved start belongs to one model and one set of instructions.** Your instruction files (`CLAUDE.md`) and memory are part of it. After you change them or add an MCP server, the next session reads once more.
+- **It helps at the start.** The first chat after the app or the model starts gets it. A chat in another project, opened while the model already holds one, reads its own instructions as before.
+- **The files** are in `~/.dawg/runtime/slots` and take at most about 8 GB together; the ones unused longest are removed first. They hold your instruction files' text in the model's own form. You can delete them while Dawg Code is closed.
+
 ### Session actions
 
 From the sidebar or the command palette:
@@ -668,6 +676,7 @@ Save… writes a zip where you choose. dawg uploads nothing; attach the zip to a
 | Logs and crash reports                   | `~/.dawg/logs/`, `~/.dawg/crashes/`                                 |
 | Approvals of project code                | `~/.dawg/trust.json`                                                |
 | Model files                              | `~/.cache/huggingface/hub`                                          |
+| Saved starts of conversations            | `~/.dawg/runtime/slots/`                                            |
 | Keys for servers and web search          | `~/.dawg/`, encrypted with the macOS Keychain                       |
 | MCP sign-ins                             | The macOS Keychain                                                  |
 | Dawgs, with their notes, files and chats | `~/.dawg/dawgs/`                                                    |

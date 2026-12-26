@@ -31,6 +31,7 @@ import type { LspManagerOptions } from "../lsp/manager.ts";
 import type { McpManagerOptions } from "../mcp/manager.ts";
 import type { BackgroundBehaviour, GateClock } from "../model/gate.ts";
 import type { SlotPool } from "../model/slots.ts";
+import type { SavedStarts } from "../model/starts.ts";
 import type { NpmOptions } from "../plugins/fetch-archives.ts";
 import type { GitOptions } from "../plugins/git.ts";
 import type { PromptSetId } from "../prompt/sets.ts";
@@ -59,6 +60,12 @@ export interface ModelConnection {
    * `pool`, but a session never shows as queued for a side request.
    */
   utility?: { client: ModelClient; pool?: SlotPool; slot?: number };
+  /**
+   * The server's saved starts (../model/starts.ts): each conversation request that has a slot
+   * gives them the chance to put its start there first. Side requests never do. Leave it out for
+   * servers whose slots cannot be saved; every request is then sent as it is.
+   */
+  starts?: SavedStarts;
 }
 
 export interface ModelProvider {
