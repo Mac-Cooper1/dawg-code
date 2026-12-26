@@ -3,7 +3,14 @@ import { existsSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { ADAPTER_IDS, type AgentAdapter, createAdapter } from "./adapters/index.ts";
+import {
+  ADAPTER_IDS,
+  type AgentAdapter,
+  createAdapter,
+  PROMPT_SETS,
+  type PromptSet,
+} from "./adapters/index.ts";
+import { slugify } from "./adapters/launch.ts";
 import { runAutoModeSet } from "./auto-mode/run.ts";
 import {
   compareAutoModeResults,
@@ -19,7 +26,16 @@ import { defaultProxyCommand, parseProxyCommand } from "./proxy.ts";
 import { renderReport } from "./report.ts";
 import { type ResultRow, readResultFiles } from "./results.ts";
 import { runSuite } from "./run.ts";
-import { type LoadedTasks, loadTasks } from "./task.ts";
+import {
+  measureSpeed,
+  renderSpeed,
+  SPEED_GENERATE,
+  SPEED_RUNS,
+  SPEED_SIZES,
+  saveSpeed,
+  speedOrigin,
+} from "./speed.ts";
+import { type LoadedTasks, loadTasks, TASK_LEVELS, type TaskLevel } from "./task.ts";
 import { validateTasks } from "./validate.ts";
 
 /** evals/runner/src/cli.ts (or dist/cli.js) → repo root. */
@@ -32,6 +48,7 @@ Usage:
   node evals/runner/src/cli.ts report <results.jsonl...> [--out <file.md>]
   node evals/runner/src/cli.ts validate [--tasks a,b] [--concurrency n]
   node evals/runner/src/cli.ts list
+  node evals/runner/src/cli.ts speed --endpoint <url> [options]
   node evals/runner/src/cli.ts auto-mode run [--model <name>] [--endpoint <url>] [options]
   node evals/runner/src/cli.ts auto-mode validate
   node evals/runner/src/cli.ts auto-mode compare <before.json> <after.json>
@@ -45,6 +62,7 @@ run options:
   --endpoint <url>         upstream base URL ending in /v1 (default: $DAWG_DEV_ENDPOINT_URL)
   --endpoint-key-env <ENV> env var holding the upstream key (default: DAWG_DEV_API_KEY)
   --tasks a,b              only these task ids
+  --levels 1,2             only tasks of these levels (1 small step, 2 real small task, 3 long)
   --trials <n>             override each task's trial count
   --concurrency <n>        parallel runs (default 1)
   --keep                   keep the workspace of runs that did not pass
@@ -53,8 +71,17 @@ run options:
   --agent-bin <path>       executable for opencode / pi / claude-code / dawg
   --agent-features a,b     extra features the agent claims (matched against task 'requires')
   --effort <level>         reasoning effort for --agent dawg (added to each row's label)
+  --prompt-set <id>        ${PROMPT_SETS.join(" | ")}: what --agent dawg starts with (default: dawg picks by model)
   --timeout-scale <x>      multiply every task's time limit, e.g. 4 on slow hardware
   --proxy-cmd <command>    how to launch the recording proxy (default: node evals/proxy/src/cli.ts)
+
+speed options (how fast this machine reads and generates; no agent, no tasks):
+  --endpoint <url>         llama-server's address, with or without /v1
+  --endpoint-key-env <ENV> env var holding the server's key (default: none is sent)
+  --sizes 2000,8000        tokens to read (default ${SPEED_SIZES.join(",")}); each run generates ${SPEED_GENERATE}
+  --runs <n>               runs of each size (default ${SPEED_RUNS})
+  --label <text>           note stored in the file, e.g. the machine
+  --out <file.json>        default: <results-dir>/speed/<time>-<model>.json
 
 auto-mode options (auto mode's classifier over the labelled set in evals/auto-mode/set):
   --model, --endpoint, --endpoint-key-env, --label, --concurrency   as for run
@@ -88,6 +115,8 @@ const OPTIONS = {
   "agent-bin": { type: "string" },
   "agent-features": { type: "string" },
   effort: { type: "string" },
+  "prompt-set": { type: "string" },
+  levels: { type: "string" },
   "timeout-scale": { type: "string" },
   "proxy-cmd": { type: "string" },
   "tasks-dir": { type: "string" },
@@ -96,6 +125,8 @@ const OPTIONS = {
   items: { type: "string" },
   "check-timeout": { type: "string" },
   out: { type: "string" },
+  sizes: { type: "string" },
+  runs: { type: "string" },
   help: { type: "boolean", short: "h" },
 } as const;
 
@@ -123,6 +154,25 @@ function positiveNumber(name: string, s: string | undefined): number | undefined
   return n;
 }
 
+function promptSetOption(s: string | undefined): PromptSet | undefined {
+  if (s === undefined) return undefined;
+  const set = PROMPT_SETS.find((x) => x === s.trim());
+  if (set === undefined) {
+    throw new UsageError(`--prompt-set must be ${PROMPT_SETS.join(" or ")} (got "${s}")`);
+  }
+  return set;
+}
+
+function levelsOption(s: string | undefined): TaskLevel[] | undefined {
+  if (s === undefined) return undefined;
+  const names = list(s) ?? [];
+  const levels = TASK_LEVELS.filter((level) => names.includes(String(level)));
+  if (names.length === 0 || names.some((x) => !TASK_LEVELS.some((l) => String(l) === x))) {
+    throw new UsageError(`--levels must be a list of ${TASK_LEVELS.join(", ")} (got "${s}")`);
+  }
+  return levels;
+}
+
 function loadDotEnv(): void {
   const p = join(REPO_ROOT, ".env");
   if (existsSync(p)) process.loadEnvFile(p);
@@ -141,6 +191,8 @@ async function cmdRun(v: Record<string, string | boolean | undefined>): Promise<
   const agentId = v.agent as string | undefined;
   if (!agentId) throw new UsageError("run needs --agent");
   const effort = (v.effort as string | undefined)?.trim() || undefined;
+  const promptSet = promptSetOption(v["prompt-set"] as string | undefined);
+  const levels = levelsOption(v.levels as string | undefined);
   let adapter: ReturnType<typeof createAdapter>;
   try {
     adapter = createAdapter(agentId, {
@@ -148,6 +200,7 @@ async function cmdRun(v: Record<string, string | boolean | undefined>): Promise<
       agentBin: v["agent-bin"] as string | undefined,
       features: list(v["agent-features"] as string | undefined),
       ...(effort === undefined ? {} : { effort }),
+      ...(promptSet === undefined ? {} : { promptSet }),
     });
   } catch (error) {
     throw new UsageError(error instanceof Error ? error.message : String(error));
@@ -164,7 +217,14 @@ async function cmdRun(v: Record<string, string | boolean | undefined>): Promise<
     (v["tasks-dir"] as string | undefined) ?? join(REPO_ROOT, "evals", "tasks"),
   );
   const loaded = loadTasks(tasksDir, list(v.tasks as string | undefined));
-  return await runTasks(v, { adapter, tasksDir, ...loaded, label, timeoutScale });
+  if (levels !== undefined) {
+    const all = loaded.tasks.length;
+    loaded.tasks = loaded.tasks.filter((t) => t.level !== null && levels.includes(t.level));
+    if (all > 0 && loaded.tasks.length === 0) {
+      throw new UsageError(`none of the ${all} task(s) is of level ${levels.join(" or ")}`);
+    }
+  }
+  return await runTasks(v, { adapter, tasksDir, ...loaded, label, timeoutScale, promptSet });
 }
 
 /** Runs loaded tasks with an adapter: the endpoint, the proxy, the rows and what is printed. */
@@ -175,9 +235,10 @@ async function runTasks(
     tasksDir: string;
     label: string | undefined;
     timeoutScale: number | undefined;
+    promptSet?: PromptSet | undefined;
   },
 ): Promise<number> {
-  const { adapter, tasks, errors, tasksDir, label, timeoutScale } = input;
+  const { adapter, tasks, errors, tasksDir, label, timeoutScale, promptSet } = input;
   const resultsDir = resolve(
     (v["results-dir"] as string | undefined) ?? join(REPO_ROOT, "evals", "results"),
   );
@@ -237,6 +298,7 @@ async function runTasks(
     endpoint,
     label,
     ...(timeoutScale === undefined ? {} : { timeoutScale }),
+    ...(promptSet === undefined ? {} : { promptSet }),
     signal: ac.signal,
     onRow: (r) => {
       console.log(formatRow(r));
@@ -290,6 +352,51 @@ async function cmdValidate(v: Record<string, string | boolean | undefined>): Pro
   }
   console.log(`\n${res.surprises.length} surprise(s); artefacts kept in ${res.artifactsRoot}`);
   return 1;
+}
+
+async function cmdSpeed(v: Record<string, string | boolean | undefined>): Promise<number> {
+  const endpoint = v.endpoint as string | undefined;
+  if (!endpoint) throw new UsageError("speed needs --endpoint");
+  try {
+    speedOrigin(endpoint);
+  } catch (error) {
+    throw new UsageError((error as Error).message);
+  }
+  const sizes = list(v.sizes as string | undefined)?.map((s) => positiveInt("sizes", s) as number);
+  if (sizes?.length === 0) throw new UsageError("--sizes needs at least one number of tokens");
+  // A key goes only where the person asked for it: this server is often not the one in .env.
+  const keyEnv = v["endpoint-key-env"] as string | undefined;
+  let apiKey: string | undefined;
+  if (keyEnv !== undefined) {
+    loadDotEnv();
+    apiKey = process.env[keyEnv];
+    if (!apiKey) throw new UsageError(`environment variable ${keyEnv} is not set`);
+  }
+  const result = await measureSpeed({
+    endpoint,
+    ...(apiKey === undefined ? {} : { apiKey }),
+    ...(sizes === undefined ? {} : { sizes }),
+    ...(v.runs === undefined ? {} : { runs: positiveInt("runs", v.runs as string) as number }),
+    ...(typeof v.label === "string" ? { label: v.label } : {}),
+    onRun: (size, run, done, total) => {
+      const seconds = ((run.prompt_ms + run.predicted_ms) / 1000).toFixed(1);
+      console.error(`${done}/${total}  ${size} tokens: ${seconds}s`);
+    },
+  });
+  console.log(renderSpeed(result));
+  const time = result.started_at.replace(/[-:]|\.\d+/g, "");
+  const name = `${time}-${slugify(result.server.alias ?? result.server.model ?? "model")}.json`;
+  const out = resolve(
+    (v.out as string | undefined) ??
+      join(
+        (v["results-dir"] as string | undefined) ?? join(REPO_ROOT, "evals", "results"),
+        "speed",
+        name,
+      ),
+  );
+  saveSpeed(out, result);
+  console.log(`results: ${out}`);
+  return 0;
 }
 
 function autoModeSetDir(v: Record<string, string | boolean | undefined>): string {
@@ -458,7 +565,9 @@ function cmdList(v: Record<string, string | boolean | undefined>): number {
   for (const t of tasks) {
     const req = t.requires.length ? `  requires: ${t.requires.join(", ")}` : "";
     const tags = t.tags.length ? `  [${t.tags.join(", ")}]` : "";
-    console.log(`${t.id}  ${t.title}  (trials ${t.trials}, ${t.timeoutSeconds}s)${tags}${req}`);
+    console.log(
+      `${t.id}  ${t.title}  (level ${t.level}, trials ${t.trials}, ${t.timeoutSeconds}s)${tags}${req}`,
+    );
   }
   for (const e of errors) console.log(`INVALID  ${e.message}`);
   console.log(`\nagents: ${ADAPTER_IDS.join(", ")}`);
@@ -480,6 +589,12 @@ export async function main(argv: string[]): Promise<number> {
     return cmd || values.help ? 0 : 2;
   }
   try {
+    // Both change what a scoreboard says was run, so they are refused where they would do nothing.
+    for (const name of ["prompt-set", "levels"] as const) {
+      if (values[name] !== undefined && cmd !== "run") {
+        throw new UsageError(`--${name} is only for \`run\``);
+      }
+    }
     switch (cmd) {
       case "run":
         return await cmdRun(values);
@@ -489,6 +604,8 @@ export async function main(argv: string[]): Promise<number> {
         return await cmdValidate(values);
       case "list":
         return cmdList(values);
+      case "speed":
+        return await cmdSpeed(values);
       case "auto-mode":
         return await cmdAutoMode(rest, values);
       case "dawgs":

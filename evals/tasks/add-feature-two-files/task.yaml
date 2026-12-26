@@ -14,4 +14,5 @@ prompt: |
   working exactly as it does now. Add tests for the new behaviour and keep the
   existing test suite (`node --test`) passing.
 tags: [javascript, feature, node-test, multi-file]
+level: 2
 timeout_seconds: 900

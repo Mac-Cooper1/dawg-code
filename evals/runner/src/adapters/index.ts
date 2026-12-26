@@ -6,7 +6,7 @@ import {
   opencodeAdapter,
   piAdapter,
 } from "./external.ts";
-import type { AgentAdapter } from "./types.ts";
+import type { AgentAdapter, PromptSet } from "./types.ts";
 
 export const ADAPTER_IDS = [
   "reference",
@@ -28,6 +28,8 @@ export interface AdapterOptions {
   features?: readonly string[];
   /** Reasoning effort; only the dawg adapter takes it. */
   effort?: string;
+  /** What a session starts with; only the dawg adapter takes it. */
+  promptSet?: PromptSet;
 }
 
 export function createAdapter(id: string, opts: AdapterOptions = {}): AgentAdapter {
@@ -37,7 +39,18 @@ export function createAdapter(id: string, opts: AdapterOptions = {}): AgentAdapt
         "instead (llama-server: --reasoning-effort <level>), so every agent runs with the same one.",
     );
   }
-  const ext = { bin: opts.agentBin, features: opts.features, effort: opts.effort };
+  if (opts.promptSet !== undefined && id !== "dawg") {
+    throw new Error(
+      `--prompt-set is only for --agent dawg: it picks which of dawg's own prompt sets a session ` +
+        `starts with, and ${id} has none.`,
+    );
+  }
+  const ext = {
+    bin: opts.agentBin,
+    features: opts.features,
+    effort: opts.effort,
+    promptSet: opts.promptSet,
+  };
   switch (id) {
     case "reference":
       return referenceAdapter();

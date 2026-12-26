@@ -1,0 +1,10 @@
+id: create-small-module
+title: Add a small function in a new file
+prompt: |
+  Please add a file `trailnotes/pace.py` with a function `format_pace(seconds)`
+  that returns a whole number of seconds as minutes and seconds, like `"5:07"`
+  for 307 and `"62:05"` for 3725. It should raise a `ValueError` for a negative
+  number.
+tags: [python, create-file, small]
+level: 1
+timeout_seconds: 600

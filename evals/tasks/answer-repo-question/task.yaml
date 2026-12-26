@@ -24,4 +24,5 @@ prompt: |
   Q5. What is the name of the file that a delivery is written to once relay
   has given up on it?
 tags: [python, comprehension, read-only, question-answering]
+level: 2
 timeout_seconds: 600

@@ -1,0 +1,8 @@
+id: run-script-save-output
+title: Run a report and save what it prints
+prompt: |
+  Please run `node scripts/stock-report.mjs` and save exactly what it prints in
+  a new file `report.txt` in the project root.
+tags: [javascript, run-command, small]
+level: 1
+timeout_seconds: 450

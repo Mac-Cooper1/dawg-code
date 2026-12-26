@@ -8,4 +8,5 @@ prompt: |
   remove or skip any of its steps, and don't change the tests: they are
   correct.
 tags: [javascript, debugging, build, run-command, recovery]
+level: 2
 timeout_seconds: 900

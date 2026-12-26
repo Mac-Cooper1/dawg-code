@@ -18,6 +18,9 @@ function fmtInt(n: number | null): string {
 function fmtSeconds(ms: number | null): string {
   return ms === null ? DASH : (ms / 1000).toFixed(1);
 }
+export function fmtSpeed(perSecond: number | null): string {
+  return perSecond === null ? DASH : perSecond.toFixed(1);
+}
 function fmtRatio(r: number | null): string {
   return r === null ? DASH : r.toFixed(2);
 }
@@ -81,6 +84,38 @@ function statCells(s: Stats): string[] {
   ];
 }
 
+const WAIT_HEADER = [
+  "Task",
+  "First read (s)",
+  "First token (s)",
+  "First answer (s)",
+  "Read (tokens/s)",
+  "Generate (tokens/s)",
+  "Reading (s)",
+  "Generating (s)",
+];
+
+/** Medians of the waits and speeds, over the runs that completed, as for the cost figures. */
+function waitCells(rows: readonly ResultRow[]): string[] {
+  const done = rows.filter((r) => r.status === "pass" || r.status === "fail");
+  const mid = (pick: (m: ResultRow["metrics"]) => number | null) =>
+    median(nums(done, (r) => pick(r.metrics)));
+  return [
+    fmtSeconds(mid((m) => m.first_read_ms)),
+    fmtSeconds(mid((m) => m.first_token_ms)),
+    fmtSeconds(mid((m) => m.first_answer_ms)),
+    fmtSpeed(mid((m) => m.read_tokens_per_second)),
+    fmtSpeed(mid((m) => m.gen_tokens_per_second)),
+    fmtSeconds(mid((m) => m.read_ms)),
+    fmtSeconds(mid((m) => m.gen_ms)),
+  ];
+}
+
+/** The levels these rows were run at: one, unless the task's level changed between runs. */
+function levelsOf(rows: readonly ResultRow[]): number[] {
+  return [...new Set(nums(rows, (r) => r.level))].sort((a, b) => a - b);
+}
+
 const row = (cells: readonly string[]) => `| ${cells.join(" | ")} |`;
 const cmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
@@ -91,14 +126,14 @@ export interface ReportInput {
 }
 
 /**
- * Aggregates result rows into a Markdown scoreboard: one section per agent and model with the pass
- * rate per task and overall, per-run medians for the cost metrics, and skipped tasks and errors
- * listed. Output depends only on the rows (sorted), never on time or input order.
+ * Aggregates result rows into a Markdown scoreboard: one section per agent, model and prompt set
+ * with the pass rate per task, per level and overall, per-run medians for the cost metrics, the
+ * waits and the speeds, and skipped tasks and errors listed. Output depends only on the rows (sorted), never on time or input order.
  */
 export function renderReport(input: ReportInput): string {
   const groups = new Map<string, ResultRow[]>();
   for (const r of input.rows) {
-    const key = `${r.agent}\u0000${r.model}`;
+    const key = [r.agent, r.model, r.prompt_set ?? ""].join("\u0000");
     const list = groups.get(key) ?? [];
     list.push(r);
     groups.set(key, list);
@@ -115,19 +150,22 @@ export function renderReport(input: ReportInput): string {
     return out.join("\n");
   }
 
-  out.push(row(["Agent", "Model", "Passed", "Pass rate", "Tasks", "Skipped", "Errors"]));
-  out.push(row(Array(7).fill("---")));
+  out.push(
+    row(["Agent", "Model", "Prompt set", "Passed", "Pass rate", "Tasks", "Skipped", "Errors"]),
+  );
+  out.push(row(Array(8).fill("---")));
   for (const key of keys) {
     const rows = groups.get(key) as ResultRow[];
     const ran = rows.filter((r) => r.status !== "skipped");
     const s = stats(ran);
     const taskCount = new Set(ran.map((r) => r.task)).size;
     const skipped = new Set(rows.filter((r) => r.status === "skipped").map((r) => r.task)).size;
-    const [agent, model] = key.split("\u0000") as [string, string];
+    const [agent, model, promptSet] = key.split("\u0000") as [string, string, string];
     out.push(
       row([
         agent,
         model,
+        promptSet || DASH,
         `${s.passed}/${s.total}`,
         fmtRate(s.passed, s.total),
         String(taskCount),
@@ -140,6 +178,7 @@ export function renderReport(input: ReportInput): string {
 
   const header = [
     "Task",
+    "Level",
     "Passed",
     "Pass rate",
     "Wall (s)",
@@ -153,8 +192,8 @@ export function renderReport(input: ReportInput): string {
 
   for (const key of keys) {
     const rows = groups.get(key) as ResultRow[];
-    const [agent, model] = key.split("\u0000") as [string, string];
-    out.push(`## ${agent} / ${model}`, "");
+    const [agent, model, promptSet] = key.split("\u0000") as [string, string, string];
+    out.push(`## ${agent} / ${model}${promptSet ? ` / ${promptSet} set` : ""}`, "");
 
     const meta = (vals: (string | null)[]) =>
       [...new Set(vals.filter((v): v is string => v !== null))].sort(cmp);
@@ -172,10 +211,45 @@ export function renderReport(input: ReportInput): string {
       const byTask = new Map<string, ResultRow[]>();
       for (const r of ran) byTask.set(r.task, [...(byTask.get(r.task) ?? []), r]);
       for (const task of [...byTask.keys()].sort(cmp)) {
-        out.push(row([`\`${task}\``, ...statCells(stats(byTask.get(task) as ResultRow[]))]));
+        const runs = byTask.get(task) as ResultRow[];
+        const level = levelsOf(runs).join(", ") || DASH;
+        out.push(row([`\`${task}\``, level, ...statCells(stats(runs))]));
       }
-      out.push(row(["**Overall**", ...statCells(stats(ran))]));
+      out.push(row(["**Overall**", "", ...statCells(stats(ran))]));
       out.push("");
+
+      const levels = levelsOf(ran);
+      if (levels.length > 0) {
+        out.push(row(["Level", "Tasks", "Passed", "Pass rate"]));
+        out.push(row(Array(4).fill("---")));
+        for (const level of [...levels, null]) {
+          const runs = ran.filter((r) => r.level === level);
+          if (runs.length === 0) continue;
+          const s = stats(runs);
+          const tasks = new Set(runs.map((r) => r.task)).size;
+          out.push(
+            row([
+              level === null ? "not recorded" : String(level),
+              String(tasks),
+              `${s.passed}/${s.total}`,
+              fmtRate(s.passed, s.total),
+            ]),
+          );
+        }
+        out.push("");
+      }
+
+      // Left out when no run has any: rows from before the waits were kept, or no model server.
+      if (waitCells(ran).some((cell) => cell !== DASH)) {
+        out.push("Waits and speeds, medians per run.", "");
+        out.push(row(WAIT_HEADER));
+        out.push(row(Array(WAIT_HEADER.length).fill("---")));
+        for (const task of [...byTask.keys()].sort(cmp)) {
+          out.push(row([`\`${task}\``, ...waitCells(byTask.get(task) as ResultRow[])]));
+        }
+        out.push(row(["**Overall**", ...waitCells(ran)]));
+        out.push("");
+      }
     }
 
     const skipped = new Map<string, string>();

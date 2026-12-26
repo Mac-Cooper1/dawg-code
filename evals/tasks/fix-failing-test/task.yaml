@@ -6,4 +6,5 @@ prompt: |
   correct; the library code is wrong. Please find the bug and fix it in the
   library, and make sure the whole test suite passes afterwards.
 tags: [python, debugging, unittest, small]
+level: 2
 timeout_seconds: 600

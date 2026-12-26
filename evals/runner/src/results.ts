@@ -2,8 +2,13 @@ import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { slugify } from "./adapters/launch.ts";
+import { PROMPT_SETS } from "./adapters/types.ts";
+import { TASK_LEVELS } from "./task.ts";
 
 export const RESULT_SCHEMA_VERSION = 1;
+
+/** A number that rows written before the field existed do not have: they read as null. */
+const added = z.number().nullable().default(null);
 
 const metricsSchema = z.object({
   requests: z.number(),
@@ -15,6 +20,13 @@ const metricsSchema = z.object({
   cache_reuse_ratio: z.number().nullable(),
   failed_edits: z.number().nullable(),
   invalid_records: z.number(),
+  first_read_ms: added,
+  first_token_ms: added,
+  first_answer_ms: added,
+  read_tokens_per_second: added,
+  gen_tokens_per_second: added,
+  read_ms: added,
+  gen_ms: added,
 });
 
 export const resultRowSchema = z.looseObject({
@@ -27,7 +39,11 @@ export const resultRowSchema = z.looseObject({
   endpoint: z.string().nullable(),
   /** Free-form note, e.g. provider and precision. */
   label: z.string().nullable(),
+  /** The set of instructions and tools dawg was told to start with. Null: it was not told. */
+  prompt_set: z.enum(PROMPT_SETS).nullable().default(null),
   task: z.string(),
+  /** The task's level when it ran. Null for rows from before levels, and for dawgs tasks. */
+  level: z.literal(TASK_LEVELS).nullable().default(null),
   trial: z.number(),
   /** pass / fail from check.sh; skipped = unmet `requires`; error = the runner could not run it. */
   status: z.enum(["pass", "fail", "skipped", "error"]),

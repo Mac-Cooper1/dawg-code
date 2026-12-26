@@ -1,6 +1,6 @@
 # Eval tasks
 
-Ten small, original projects, each with a prompt and a checker that decides
+Eighteen small, original projects, each with a prompt and a checker that decides
 pass or fail with no human or model in the loop. The task contract (layout,
 `task.yaml` fields, `TASK_DIR` / `WORKSPACE`, the git commit before the agent
 runs) is in `docs/specs/phase-0-foundations.md` and the runner's own docs.
@@ -9,20 +9,80 @@ Every checker runs hidden assets from `check/` (never copied into the
 workspace), so an agent cannot pass by editing visible tests. Each checker fails
 on the untouched fixture and passes on `solution/`.
 
-| Task | Language |
-| --- | --- |
-| fix-failing-test | Python |
-| add-feature-two-files | JavaScript |
-| rename-across-codebase | JavaScript |
-| write-and-run-script | Python |
-| answer-repo-question | Python |
-| edit-with-awkward-whitespace | JavaScript |
-| five-step-checklist | Python |
-| recover-from-failing-command | JavaScript |
-| change-deep-in-long-file | Python |
-| long-context-many-files | JavaScript |
+Level 1 is one small step a small model should manage, 2 a real small task, 3
+long or cross-cutting work.
 
-## The tasks
+| Task | Level | Language |
+| --- | --- | --- |
+| note-one-fact | 1 | Text |
+| fix-one-line-bug | 1 | JavaScript |
+| create-small-module | 1 | Python |
+| run-script-save-output | 1 | JavaScript |
+| change-value-in-two-files | 1 | Python |
+| fix-syntax-error | 1 | Python |
+| add-default-parameter | 1 | JavaScript |
+| change-json-value | 1 | JavaScript |
+| fix-failing-test | 2 | Python |
+| add-feature-two-files | 2 | JavaScript |
+| rename-across-codebase | 2 | JavaScript |
+| write-and-run-script | 2 | Python |
+| answer-repo-question | 2 | Python |
+| edit-with-awkward-whitespace | 2 | JavaScript |
+| five-step-checklist | 2 | Python |
+| recover-from-failing-command | 2 | JavaScript |
+| change-deep-in-long-file | 2 | Python |
+| long-context-many-files | 3 | JavaScript |
+
+## Level 1
+
+Each tests one basic skill. The wrong answers named here are scripts in
+`_tools/wrong/<id>/`, and each fails.
+
+**note-one-fact**. A garden handbook names the filter of the current pond pump,
+that of the old pump (two digits swapped) and three other parts. The answer goes
+in `answer.txt`, alone. Letter case, quotes, backticks and a final full stop are
+forgiven. Rejected: the old pump's filter, the greenhouse filter, both pumps',
+every part, a whole sentence, an empty file, a file in another folder, and a
+changed handbook.
+
+**fix-one-line-bug** (JavaScript). A parking fee rounds a started hour down. One
+visible test fails. The checker compares every visit from 0 to 1,500 minutes with
+a price list. Rejected: a special case for the test's number, always one hour
+more, two kinds of rounding, a changed test and a removed one.
+
+**create-small-module** (Python). A new `format_pace(seconds)` in a file of its
+own, with two examples in the prompt. Rejected: seconds or minutes padded wrongly,
+hours split off, no `ValueError`, printing instead of returning, only the two
+examples, and the file in the wrong place.
+
+**run-script-save-output** (JavaScript). Run a stock report and save its output.
+Its last line is a check number worked out from every row, so the report has to be
+run. Rejected: a made-up check number, a line left out, a heading added, a
+summary, the script's own text, an empty file, output not saved or saved
+elsewhere, and changed data.
+
+**change-value-in-two-files** (Python). A phone number to change where it appears:
+a settings file and a ticket template. Four look-alikes must stay. Rejected: only
+one of the files, three of the look-alikes changed too, a typo in the new number, and
+taking the number out of the template.
+
+**fix-syntax-error** (Python). A bracket was never closed. The script is run on
+its own file and on a hidden one with a size that is not in the list. Rejected:
+the line deleted, the fallback for unknown sizes lost (two ways), the bracket
+closed too early, fixed text printed, and an emptied script.
+
+**add-default-parameter** (JavaScript). `formatPrice` gets a `currency` that
+defaults to EUR; the invoice passes its own, the receipt does not. Rejected: the
+call not changed, the parameter not used, no default, a fixed or undefined
+currency in the call, and the receipt changed too.
+
+**change-json-value** (JavaScript). One sensor's interval among three that start
+the same, with another at the top of the file. Compared as JSON values, so layout
+is free. Rejected: every sensor, the first one, the top one, the number as text,
+another number, a comment, a lost comma, the key given twice, the other sensors
+dropped, and a change in the code instead.
+
+## Levels 2 and 3
 
 **fix-failing-test** (Python). A small invoicing library whose `percent_of`
 uses Python's `round()` (banker's rounding) where the README requires
@@ -119,6 +179,11 @@ For each task the validator:
 
 It needs bash, git, Node 24 and Python 3. It works offline and makes no
 changes outside the system temp directory.
+
+`validate` of the runner (and CI) does the first two only.
+
+`_tools/changed_files.sh` is for a `check.sh`: it lists the fixture's files that
+the workspace has changed or lost.
 
 `bash evals/tasks/_tools/try.sh ID [SCRIPT|solution]` prepares one workspace,
 optionally applies a script, runs the checker, shows its output, and leaves the

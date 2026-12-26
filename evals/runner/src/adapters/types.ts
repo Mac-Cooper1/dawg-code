@@ -1,5 +1,9 @@
 import type { Task } from "../task.ts";
 
+/** What dawg can start a session with: `dawg --prompt-set <id>`. */
+export const PROMPT_SETS = ["full", "lean"] as const;
+export type PromptSet = (typeof PROMPT_SETS)[number];
+
 /** Where the agent sends model requests. Always points at the recording proxy. */
 export interface Endpoint {
   /** OpenAI-style base URL, ending in /v1. */

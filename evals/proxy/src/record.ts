@@ -86,6 +86,14 @@ export const ProxyRecordSchema = z.object({
   upstream_model: z.string().nullable(),
   /** added: ms from arrival until the upstream's response headers. */
   ttfb_ms: z.number().nullable(),
+  /**
+   * added: ms from arrival until the first streamed chunk with any reply text: reasoning, content
+   * or part of a tool call. Null when the request was not streamed or no such chunk came. Records
+   * from before this field existed read as null.
+   */
+  first_token_ms: z.number().nullable().default(null),
+  /** added: the same, for the first chunk with content or part of a tool call (after reasoning). */
+  first_answer_ms: z.number().nullable().default(null),
   /** added: true when the proxy added stream_options.include_usage to the request. */
   usage_injected: z.boolean(),
 });

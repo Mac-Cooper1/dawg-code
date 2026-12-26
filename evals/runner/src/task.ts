@@ -6,6 +6,14 @@ import { z } from "zod";
 export const DEFAULT_TIMEOUT_SECONDS = 900;
 export const DEFAULT_TRIALS = 3;
 
+/**
+ * How much a task asks for. 1: one small step a small model should manage. 2: a real small task.
+ * 3: long or cross-cutting work.
+ */
+export const TASK_LEVELS = [1, 2, 3] as const;
+export type TaskLevel = (typeof TASK_LEVELS)[number];
+export const DEFAULT_LEVEL: TaskLevel = 2;
+
 const KEBAB = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 const taskYamlSchema = z.strictObject({
@@ -13,6 +21,7 @@ const taskYamlSchema = z.strictObject({
   title: z.string().trim().min(1, "must be a non-empty string"),
   prompt: z.string().trim().min(1, "must be a non-empty string"),
   tags: z.array(z.string().min(1)).default([]),
+  level: z.literal(TASK_LEVELS, "must be 1, 2 or 3").default(DEFAULT_LEVEL),
   timeout_seconds: z.number().int().positive().default(DEFAULT_TIMEOUT_SECONDS),
   trials: z.number().int().positive().default(DEFAULT_TRIALS),
   requires: z.array(z.string().min(1)).default([]),
@@ -24,6 +33,8 @@ export interface Task {
   /** The exact prompt text from task.yaml. */
   prompt: string;
   tags: string[];
+  /** Null for the dawgs tasks, which have no levels. */
+  level: TaskLevel | null;
   timeoutSeconds: number;
   trials: number;
   requires: string[];
@@ -98,6 +109,7 @@ export function loadTask(dirPath: string): Task {
     title: t.title,
     prompt: t.prompt,
     tags: t.tags,
+    level: t.level,
     timeoutSeconds: t.timeout_seconds,
     trials: t.trials,
     requires: t.requires,

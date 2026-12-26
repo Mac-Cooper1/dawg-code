@@ -239,6 +239,31 @@ describe("dawg adapter", () => {
   });
 });
 
+describe("prompt sets", () => {
+  test("are passed on to dawg; without one, dawg picks", () => {
+    expect(buildDawgLaunch(ctx(), undefined, undefined, "lean").args.slice(-2)).toEqual([
+      "--prompt-set",
+      "lean",
+    ]);
+    expect(buildDawgLaunch(ctx(), "/opt/dawg", "low", "full").args.slice(-4)).toEqual([
+      "--effort",
+      "low",
+      "--prompt-set",
+      "full",
+    ]);
+    expect(buildDawgLaunch(ctx()).args).not.toContain("--prompt-set");
+  });
+
+  test("every other agent refuses one", () => {
+    expect(createAdapter("dawg", { promptSet: "lean" }).id).toBe("dawg");
+    for (const id of ["reference", "noop", "command", "opencode", "pi", "claude-code"]) {
+      expect(() => createAdapter(id, { promptSet: "lean", agentCmd: "x" })).toThrow(
+        /--prompt-set is only for --agent dawg/,
+      );
+    }
+  });
+});
+
 describe("registry and features", () => {
   test("creates every adapter and rejects unknown ids", () => {
     for (const id of ["reference", "noop", "opencode", "pi", "claude-code", "dawg"]) {

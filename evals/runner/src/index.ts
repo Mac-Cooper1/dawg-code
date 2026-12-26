@@ -5,6 +5,7 @@ export * from "./proxy.ts";
 export * from "./report.ts";
 export * from "./results.ts";
 export * from "./run.ts";
+export * from "./speed.ts";
 export * from "./task.ts";
 export * from "./validate.ts";
 export * from "./workspace.ts";

@@ -23,4 +23,5 @@ prompt: |
   of CHANGELOG.md (above 1.3.0) with one bullet for each of the three
   changes above.
 tags: [python, multi-step, task-list, cli, tests]
+level: 2
 timeout_seconds: 1200

@@ -57,7 +57,43 @@ test("validate and list over the fixture tasks", async () => {
   expect(out.join("\n")).toContain("all 3 tasks behave");
   out.length = 0;
   expect(await main(["list", "--tasks-dir", TASKS])).toBe(0);
-  expect(out[0]).toMatch(/^edit-greeting {2}Change the greeting {2}\(trials 2, 30s\)/);
+  expect(out[0]).toMatch(/^edit-greeting {2}Change the greeting {2}\(level 2, trials 2, 30s\)/);
+});
+
+test("--levels keeps the tasks of those levels, and rows carry the level", async () => {
+  const run = (...args: string[]) =>
+    main(["run", "--agent", "reference", "--trials", "1", "--tasks-dir", TASKS, ...args]);
+  // needs-mcp is level 3, the others 2.
+  expect(await run("--results-dir", dir, "--levels", "1,3")).toBe(0);
+  const file = out.find((l) => l.startsWith("results: "))?.slice("results: ".length) as string;
+  const { rows } = readResultFiles([file]);
+  expect(rows.map((r) => [r.task, r.level, r.prompt_set])).toEqual([["needs-mcp", 3, null]]);
+
+  out.length = 0;
+  expect(await run("--results-dir", dir, "--levels", "1")).toBe(2);
+  expect(out.join("\n")).toContain("none of the 3 task(s) is of level 1");
+  for (const bad of ["4", "1,x", ""]) {
+    expect(await run("--results-dir", dir, "--levels", bad)).toBe(2);
+  }
+  expect(out.join("\n")).toContain('--levels must be a list of 1, 2, 3 (got "1,x")');
+});
+
+test("--prompt-set is refused where it would do nothing", async () => {
+  const refused = async (...args: string[]) => {
+    out.length = 0;
+    expect(await main(args)).toBe(2);
+    return out.join("\n");
+  };
+  expect(await refused("run", "--agent", "opencode", "--prompt-set", "lean")).toContain(
+    "--prompt-set is only for --agent dawg",
+  );
+  expect(await refused("run", "--agent", "dawg", "--prompt-set", "tiny")).toContain(
+    '--prompt-set must be full or lean (got "tiny")',
+  );
+  expect(await refused("dawgs", "run", "--prompt-set", "lean")).toContain(
+    "--prompt-set is only for `run`",
+  );
+  expect(await refused("validate", "--levels", "1")).toContain("--levels is only for `run`");
 });
 
 test("usage errors exit 2", async () => {

@@ -1,0 +1,8 @@
+id: fix-syntax-error
+title: Get a script with a syntax error running again
+prompt: |
+  `python3 labels.py` worked until my last edit, and now it stops with a syntax
+  error. Please fix it so that it prints the labels again.
+tags: [python, debugging, syntax-error, small]
+level: 1
+timeout_seconds: 600

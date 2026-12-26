@@ -7,6 +7,7 @@ import {
   type AgentRunResult,
   DUMMY_API_KEY,
   type Endpoint,
+  type PromptSet,
   unmetRequirements,
 } from "./adapters/types.ts";
 import { computeMetrics, emptyMetrics, readRecordFile } from "./metrics.ts";
@@ -56,6 +57,8 @@ export interface RunOptions {
   /** Required when the adapter needs a model endpoint. */
   endpoint?: EndpointOptions;
   label?: string;
+  /** The prompt set the adapter was told to pass on; stored in every row. */
+  promptSet?: PromptSet;
   checkTimeoutMs?: number;
   /** Overrides each task's timeout (tests). */
   agentTimeoutMs?: number;
@@ -89,7 +92,17 @@ function displayPath(repoRoot: string, p: string): string {
 
 type RowBase = Pick<
   ResultRow,
-  "schema" | "run_id" | "started_at" | "agent" | "model" | "endpoint" | "label" | "task" | "trial"
+  | "schema"
+  | "run_id"
+  | "started_at"
+  | "agent"
+  | "model"
+  | "endpoint"
+  | "label"
+  | "prompt_set"
+  | "task"
+  | "level"
+  | "trial"
 >;
 
 interface Job {
@@ -124,7 +137,9 @@ export async function runSuite(opts: RunOptions): Promise<RunSummary> {
     endpoint:
       opts.adapter.needsEndpoint && opts.endpoint ? sanitizeEndpoint(opts.endpoint.url) : null,
     label: opts.label ?? null,
+    prompt_set: opts.promptSet ?? null,
     task: task.id,
+    level: task.level,
     trial,
   });
 
@@ -243,6 +258,19 @@ async function runOne(
     }
     if (signal.aborted) {
       row.reason = "aborted";
+      return row;
+    }
+    // An agent that stopped with an error before it sent the model anything was not tried on
+    // the task: a wrong model name or a refused flag, say. That is the run's fault, so it is an
+    // error and not a fail, or a setup mistake would read as the model scoring nothing.
+    if (
+      proxy &&
+      row.metrics.requests === 0 &&
+      !agent.timedOut &&
+      agent.exitCode !== null &&
+      agent.exitCode !== 0
+    ) {
+      row.reason = `the agent exited with code ${agent.exitCode} before any model request (see agent.stderr.log)`;
       return row;
     }
 

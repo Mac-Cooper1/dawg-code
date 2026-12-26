@@ -1,0 +1,8 @@
+id: change-value-in-two-files
+title: Change a phone number wherever it appears
+prompt: |
+  Our booking phone number has changed from 555-0142 to 555-0179. Please update
+  it everywhere it appears in this project, and leave everything else as it is.
+tags: [python, search, edit, multi-file, small]
+level: 1
+timeout_seconds: 600

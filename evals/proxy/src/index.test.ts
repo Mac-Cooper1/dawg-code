@@ -44,7 +44,17 @@ test("the record schema accepts the contract example", () => {
     upstream_path: "/v1/chat/completions",
     upstream_model: null,
     ttfb_ms: 12,
+    first_token_ms: 480.5,
+    first_answer_ms: 912,
     usage_injected: true,
   };
   expect(ProxyRecordSchema.parse(record)).toEqual(record);
+
+  // A record written before the proxy noted when the reply started still loads.
+  const { first_token_ms: _token, first_answer_ms: _answer, ...older } = record;
+  expect(ProxyRecordSchema.parse(older)).toEqual({
+    ...older,
+    first_token_ms: null,
+    first_answer_ms: null,
+  });
 });

@@ -1,0 +1,8 @@
+id: fix-one-line-bug
+title: Fix a parking fee that is one hour short
+prompt: |
+  One of the tests here fails when I run `node --test`. The test is right and
+  the code is wrong. Please fix the code so that all the tests pass.
+tags: [javascript, debugging, node-test, small]
+level: 1
+timeout_seconds: 600

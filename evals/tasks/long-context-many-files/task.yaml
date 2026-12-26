@@ -10,4 +10,5 @@ prompt: |
   existing behaviour of every route for callers who are allowed to use it,
   and keep the test suite (`node --test`) passing.
 tags: [javascript, long-context, cross-cutting, multi-file, security]
+level: 3
 timeout_seconds: 1500

@@ -77,6 +77,18 @@ describe("runSuite with the built-in adapters", () => {
     expect(existsSync(join(art, "setup.stdout.log"))).toBe(true);
   });
 
+  test("rows carry the prompt set and the task's level", async () => {
+    const tasks = [loadTask(join(TASKS, "edit-greeting")), loadTask(join(TASKS, "needs-mcp"))];
+    const adapter = { ...createAdapter("noop"), features: new Set<string>() };
+    const res = await runSuite(opts({ adapter, tasks, promptSet: "lean" }));
+    const { rows } = readResultFiles([res.resultsFile as string]);
+    // A skipped task's row is told apart in the same way.
+    expect(rows.map((r) => [r.task, r.status, r.prompt_set, r.level]).sort()).toEqual([
+      ["edit-greeting", "fail", "lean", 2],
+      ["needs-mcp", "skipped", "lean", 3],
+    ]);
+  });
+
   test("tasks whose requirements the agent lacks are recorded as skipped", async () => {
     const tasks = [loadTask(join(TASKS, "needs-mcp")), loadTask(join(TASKS, "edit-greeting"))];
     const res = await runSuite(
@@ -175,6 +187,13 @@ describe("runSuite with the command adapter and a (fake) recording proxy", () =>
         tool_calls: 2,
         malformed_tool_calls: 1,
         cache_reuse_ratio: 90 / 200,
+        first_read_ms: 400,
+        first_token_ms: 410,
+        first_answer_ms: 600,
+        read_tokens_per_second: 250, // 110 tokens in 440 ms
+        gen_tokens_per_second: 20,
+        read_ms: 440,
+        gen_ms: 1000,
         failed_edits: null,
         invalid_records: 0,
       });
@@ -270,5 +289,45 @@ describe("runSuite with the command adapter and a (fake) recording proxy", () =>
     );
     expect(res.rows[0]?.status).toBe("error");
     expect(res.rows[0]?.reason).toMatch(/agent could not start: .*ENOENT/);
+  });
+
+  test("an agent that exits with an error before any model request is an error", async () => {
+    const tasks = [loadTask(join(TASKS, "edit-greeting"))];
+    const res = await runSuite(
+      opts({
+        adapter: createAdapter("command", { agentCmd: "bash -c 'exit 3'" }),
+        tasks,
+        model: "m",
+        endpoint: {
+          url: "http://example.invalid/v1",
+          proxyCommand: [process.execPath, FAKE_PROXY],
+        },
+      }),
+    );
+    const row = res.rows[0];
+    expect(row?.status).toBe("error");
+    expect(row?.reason).toBe(
+      "the agent exited with code 3 before any model request (see agent.stderr.log)",
+    );
+    expect(row?.agent_exit_code).toBe(3);
+    // The task was never tried, so its check does not run.
+    expect(row?.check_exit_code).toBeNull();
+  });
+
+  test("an agent that ends cleanly without a model request is still judged by the check", async () => {
+    const tasks = [loadTask(join(TASKS, "edit-greeting"))];
+    const res = await runSuite(
+      opts({
+        adapter: createAdapter("command", { agentCmd: "true" }),
+        tasks,
+        model: "m",
+        endpoint: {
+          url: "http://example.invalid/v1",
+          proxyCommand: [process.execPath, FAKE_PROXY],
+        },
+      }),
+    );
+    expect(res.rows[0]?.status).toBe("fail");
+    expect(res.rows[0]?.metrics.requests).toBe(0);
   });
 });
