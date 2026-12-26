@@ -95,6 +95,8 @@ export function noteBody(note: SystemNote): string {
     }
     case "instructions_added":
       return `The instruction file ${note.path} applies to the files you are now working with. Follow it for work in its directory:\n\n${note.content.replace(/\s+$/, "")}`;
+    case "project_text":
+      return note.text === "" ? PROJECT_TEXT_GONE : `${PROJECT_TEXT_REPLACED}\n\n${note.text}`;
     case "repeating":
       return `You have made the same ${note.toolName} call ${note.times} times in a row and got the same result each time. Repeating it will not help. Try a different approach, or stop and tell the user what is blocking you.`;
     case "output_truncated":
@@ -121,12 +123,24 @@ export function renderNote(note: SystemNote): UserMessage {
   return noteMessage(noteBody(note));
 }
 
-/** The session-context message: written once at session start and never rewritten. */
-export function renderSessionContext(env: SessionEnvironment): UserMessage {
-  const lines = [
-    "Session context, recorded when this session started. Later changes arrive as new notes.",
-    `Working directory: ${env.cwd}`,
-  ];
+/** The first line of the session-context message. */
+export const SESSION_CONTEXT_OPENING =
+  "Session context, recorded when this session started. Later changes arrive as new notes.";
+
+/** What comes before the project's text in a note that gives it again (./project-text.ts). */
+export const PROJECT_TEXT_REPLACED =
+  "These are the instructions and memory for this project as they are now. They replace every earlier copy in this conversation: where an earlier copy says something else, it no longer applies.";
+
+/** The whole of such a note once there is nothing to give. */
+export const PROJECT_TEXT_GONE =
+  "There are now no instruction files and no memory folder for this project. Earlier copies of them in this conversation no longer apply.";
+
+/**
+ * The session-context message: written once at session start and never rewritten, but for the
+ * project's text, which a session may have here after the context (./project-text.ts).
+ */
+export function renderSessionContext(env: SessionEnvironment, projectText = ""): UserMessage {
+  const lines = [SESSION_CONTEXT_OPENING, `Working directory: ${env.cwd}`];
   if (env.additionalDirectories.length > 0) {
     lines.push(`Other working directories: ${env.additionalDirectories.join(", ")}`);
   }
@@ -156,5 +170,6 @@ export function renderSessionContext(env: SessionEnvironment): UserMessage {
     const commits = env.git.recentCommits.replace(/\s+$/, "");
     if (commits !== "") lines.push(`Recent commits:\n${commits}`);
   }
+  if (projectText !== "") lines.push("", projectText);
   return noteMessage(lines.join("\n"));
 }

@@ -1,0 +1,8 @@
+id: change-group-limit
+title: Raise the largest group size
+prompt: |
+  The dome has more chairs now, so a group may be up to 15 people instead of
+  12. Please change that in the booking rules.
+tags: [javascript, edit, instructions, small]
+level: 1
+timeout_seconds: 450

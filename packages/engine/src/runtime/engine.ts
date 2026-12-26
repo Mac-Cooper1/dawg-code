@@ -11,6 +11,7 @@ import {
   loadInstructions,
   readAgentSetting,
   readSessionAgents,
+  renderInstructions,
   type Settings,
 } from "@dawg/compat";
 import type {
@@ -42,7 +43,7 @@ import { AppWorktreeHooks } from "../hooks/app-worktrees.ts";
 import { DEFAULT_LOOP_LIMITS, type IdKind } from "../loop/types.ts";
 import { DEFAULT_LSP_OPTIONS, LspManager } from "../lsp/manager.ts";
 import { McpManager } from "../mcp/manager.ts";
-import { autoMemoryEnabled } from "../memory/index.ts";
+import { autoMemoryEnabled, type MemoryIndex } from "../memory/index.ts";
 import { gatedClient } from "../model/background.ts";
 import { BackgroundGates } from "../model/gate.ts";
 import { type SlotPool, SlotScheduler, scheduledClient } from "../model/slots.ts";
@@ -52,6 +53,7 @@ import { PluginManager } from "../plugins/manager.ts";
 import { createPluginSecretStore, PluginValues } from "../plugins/values.ts";
 import { PreviewRouter } from "../preview/router.ts";
 import { PREVIEW_TOOLS } from "../preview/tools.ts";
+import { renderProjectText } from "../prompt/project-text.ts";
 import { SandboxHost } from "../sandbox/runtime.ts";
 import { DurableSchedules } from "../schedule/durable.ts";
 import {
@@ -69,7 +71,7 @@ import type { EngineContext } from "./context.ts";
 import { gatherEnvironment } from "./environment.ts";
 import { RuntimeError } from "./errors.ts";
 import { EventLog, type LoggedEvent, type ReplayPage } from "./event-log.ts";
-import { type RuntimeInit, SessionRuntime } from "./session.ts";
+import { chooseStart, type RuntimeInit, SessionRuntime } from "./session.ts";
 import { loadSessionSettings } from "./settings-reload.ts";
 import { readSidecar, type Sidecar, writeSidecar } from "./sidecar.ts";
 import { eventsFromRecords, promptSeqOf, promptSeqs } from "./transcript.ts";
@@ -200,6 +202,7 @@ export class Engine {
       },
       settingsFlags: options.settingsFlags,
       ...(options.promptSet === undefined ? {} : { promptSet: options.promptSet }),
+      ...(options.projectText === undefined ? {} : { projectText: options.projectText }),
       ...(options.callbackHooks === undefined ? {} : { callbackHooks: options.callbackHooks }),
       ...(options.skillNames === undefined ? {} : { skillNames: options.skillNames }),
       ...(options.noSkillShell === true ? { noSkillShell: true } : {}),
@@ -519,7 +522,22 @@ export class Engine {
       additionalDirectories: directories,
       now: ctx.clock(),
     });
-    const contextMessage = ctx.assembler.sessionContext(environment);
+    // A session that has the project's text in its notes has it in the first one, so its memory is
+    // read here, for the note and the session alike (../prompt/project-text.ts).
+    const start = chooseStart(ctx, { settings, connection });
+    let projectText = "";
+    let memory: MemoryIndex | null | undefined;
+    if (start.projectText === "note") {
+      memory = start.set.memory
+        ? await SessionRuntime.loadMemory({ ctx, settings }, projectDir)
+        : null;
+      projectText = renderProjectText({
+        instructions: renderInstructions(instructions.files),
+        memory,
+        agentMemory: start.set.memory ? (main.agent?.memory?.prompt ?? "") : "",
+      });
+    }
+    const contextMessage = ctx.assembler.sessionContext(environment, projectText);
     const writer = await this.store.create({
       cwd,
       title: options.title ?? null,
@@ -543,6 +561,7 @@ export class Engine {
       ...(sessionAgents === undefined ? {} : { sessionAgents }),
       ...(output === undefined ? {} : { output }),
       ...main.parts,
+      ...(memory === undefined ? {} : { memory }),
       settings,
       settingsStamp,
       instructions,

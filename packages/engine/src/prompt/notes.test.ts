@@ -51,6 +51,10 @@ const CASES: {
     },
     says: ["/work/app/web/CLAUDE.md", "Use pnpm here."],
   },
+  project_text: {
+    note: { type: "project_text", text: "Use pnpm here." },
+    says: ["replace every earlier copy", "Use pnpm here."],
+  },
   repeating: {
     note: { type: "repeating", toolName: "Bash", times: 3 },
     says: ["Bash", "3 times", "different approach"],

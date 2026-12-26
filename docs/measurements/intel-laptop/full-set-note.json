@@ -1,0 +1,463 @@
+{
+  "what": "The eight easy coding tasks with qwen3.5-4b-q4 and the full set, one run each, through the recording proxy to a llama-server (b12359, the bundled runtime's options) that stays up between tasks. 'in_the_system_message' is the default place of a project's text (25 December 2026, afternoon); 'in_the_first_note' is --project-text note (that night). 'first_request' is the prompt of a task's first request and how many of its tokens the server took from its cache. 'checkpoints_the_server_erased' is from the server's log of the night run. A wrong path is one of two kinds: a /workspace folder, which does not exist on this machine, or a relative path that holds 'workspace/', which repeats the end of the working folder's own path (every task runs in a folder named workspace).",
+  "start_tokens": 9508,
+  "start_tokens_from": "second-project-note.json: the start read and saved on the bundled runtime with the same set and placement",
+  "totals": {
+    "in_the_system_message": {
+      "passed": 7,
+      "tasks": 8,
+      "seconds": 4899.7,
+      "reading_s": 3840.3,
+      "writing_s": 1035.7,
+      "requests": 35,
+      "tool_calls": 32,
+      "malformed_tool_calls": 0,
+      "tokens_written": 4988
+    },
+    "in_the_first_note": {
+      "passed": 7,
+      "tasks": 8,
+      "seconds": 4974.1,
+      "reading_s": 2359.4,
+      "writing_s": 2589.3,
+      "requests": 54,
+      "tool_calls": 53,
+      "malformed_tool_calls": 0,
+      "tokens_written": 9476
+    }
+  },
+  "failed": {
+    "in_the_system_message": ["change-json-value"],
+    "in_the_first_note": ["change-json-value"],
+    "the_same_edit_in_both": true
+  },
+  "tasks": [
+    {
+      "task": "add-default-parameter",
+      "in_the_system_message": {
+        "result": "pass",
+        "seconds": 623.7,
+        "requests": 4,
+        "tool_calls": 4,
+        "malformed_tool_calls": 0,
+        "tokens_written": 603,
+        "first_token_s": 459.7,
+        "reading_s": 493.6,
+        "writing_s": 127.8,
+        "first_request": {
+          "prompt_tokens": 9873,
+          "from_the_cache": 0
+        }
+      },
+      "in_the_first_note": {
+        "result": "pass",
+        "seconds": 636.7,
+        "requests": 4,
+        "tool_calls": 4,
+        "malformed_tool_calls": 0,
+        "tokens_written": 591,
+        "first_token_s": 473.1,
+        "reading_s": 507.1,
+        "writing_s": 127.1,
+        "first_request": {
+          "prompt_tokens": 9939,
+          "from_the_cache": 0
+        },
+        "checkpoints_the_server_erased": []
+      }
+    },
+    {
+      "task": "change-json-value",
+      "in_the_system_message": {
+        "result": "fail",
+        "seconds": 519.2,
+        "requests": 3,
+        "tool_calls": 2,
+        "malformed_tool_calls": 0,
+        "tokens_written": 254,
+        "first_token_s": 439.9,
+        "reading_s": 464.7,
+        "writing_s": 51.7,
+        "first_request": {
+          "prompt_tokens": 9851,
+          "from_the_cache": 0
+        }
+      },
+      "in_the_first_note": {
+        "result": "fail",
+        "seconds": 119.4,
+        "requests": 3,
+        "tool_calls": 2,
+        "malformed_tool_calls": 0,
+        "tokens_written": 267,
+        "first_token_s": 34.6,
+        "reading_s": 60,
+        "writing_s": 56.5,
+        "first_request": {
+          "prompt_tokens": 9920,
+          "from_the_cache": 9423
+        },
+        "checkpoints_the_server_erased": []
+      }
+    },
+    {
+      "task": "change-value-in-two-files",
+      "in_the_system_message": {
+        "result": "pass",
+        "seconds": 639.4,
+        "requests": 5,
+        "tool_calls": 6,
+        "malformed_tool_calls": 0,
+        "tokens_written": 753,
+        "first_token_s": 442.1,
+        "reading_s": 480.4,
+        "writing_s": 155.9,
+        "first_request": {
+          "prompt_tokens": 9865,
+          "from_the_cache": 0
+        }
+      },
+      "in_the_first_note": {
+        "result": "pass",
+        "seconds": 240.5,
+        "requests": 5,
+        "tool_calls": 6,
+        "malformed_tool_calls": 0,
+        "tokens_written": 751,
+        "first_token_s": 39.2,
+        "reading_s": 78.8,
+        "writing_s": 159.6,
+        "first_request": {
+          "prompt_tokens": 9935,
+          "from_the_cache": 9423
+        },
+        "checkpoints_the_server_erased": []
+      }
+    },
+    {
+      "task": "create-small-module",
+      "in_the_system_message": {
+        "result": "pass",
+        "seconds": 762.9,
+        "requests": 6,
+        "tool_calls": 5,
+        "malformed_tool_calls": 0,
+        "tokens_written": 1427,
+        "first_token_s": 443.5,
+        "reading_s": 463.4,
+        "writing_s": 296.2,
+        "first_request": {
+          "prompt_tokens": 9889,
+          "from_the_cache": 0
+        }
+      },
+      "in_the_first_note": {
+        "result": "pass",
+        "seconds": 1476.2,
+        "requests": 24,
+        "tool_calls": 23,
+        "malformed_tool_calls": 0,
+        "tokens_written": 3895,
+        "first_token_s": 35.7,
+        "reading_s": 274.6,
+        "writing_s": 1195.7,
+        "first_request": {
+          "prompt_tokens": 9959,
+          "from_the_cache": 9423
+        },
+        "checkpoints_the_server_erased": [
+          {
+            "during_request": 8,
+            "checkpoint_at_token": 9423,
+            "in_the_start": true
+          },
+          {
+            "during_request": 9,
+            "checkpoint_at_token": 9823,
+            "in_the_start": false
+          },
+          {
+            "during_request": 10,
+            "checkpoint_at_token": 10154,
+            "in_the_start": false
+          },
+          {
+            "during_request": 12,
+            "checkpoint_at_token": 10430,
+            "in_the_start": false
+          },
+          {
+            "during_request": 12,
+            "checkpoint_at_token": 10807,
+            "in_the_start": false
+          },
+          {
+            "during_request": 13,
+            "checkpoint_at_token": 11117,
+            "in_the_start": false
+          },
+          {
+            "during_request": 14,
+            "checkpoint_at_token": 11489,
+            "in_the_start": false
+          },
+          {
+            "during_request": 16,
+            "checkpoint_at_token": 11766,
+            "in_the_start": false
+          },
+          {
+            "during_request": 17,
+            "checkpoint_at_token": 12153,
+            "in_the_start": false
+          },
+          {
+            "during_request": 18,
+            "checkpoint_at_token": 12456,
+            "in_the_start": false
+          },
+          {
+            "during_request": 19,
+            "checkpoint_at_token": 12743,
+            "in_the_start": false
+          },
+          {
+            "during_request": 21,
+            "checkpoint_at_token": 13026,
+            "in_the_start": false
+          },
+          {
+            "during_request": 23,
+            "checkpoint_at_token": 13321,
+            "in_the_start": false
+          },
+          {
+            "during_request": 24,
+            "checkpoint_at_token": 13592,
+            "in_the_start": false
+          }
+        ]
+      }
+    },
+    {
+      "task": "fix-one-line-bug",
+      "in_the_system_message": {
+        "result": "pass",
+        "seconds": 738.4,
+        "requests": 7,
+        "tool_calls": 8,
+        "malformed_tool_calls": 0,
+        "tokens_written": 979,
+        "first_token_s": 444.6,
+        "reading_s": 528.2,
+        "writing_s": 206.6,
+        "first_request": {
+          "prompt_tokens": 9854,
+          "from_the_cache": 0
+        }
+      },
+      "in_the_first_note": {
+        "result": "pass",
+        "seconds": 1614.3,
+        "requests": 8,
+        "tool_calls": 11,
+        "malformed_tool_calls": 0,
+        "tokens_written": 3119,
+        "first_token_s": 593.7,
+        "reading_s": 746.5,
+        "writing_s": 863.4,
+        "first_request": {
+          "prompt_tokens": 9925,
+          "from_the_cache": 0
+        },
+        "checkpoints_the_server_erased": [
+          {
+            "during_request": 6,
+            "checkpoint_at_token": 9409,
+            "in_the_start": true
+          },
+          {
+            "during_request": 7,
+            "checkpoint_at_token": 9828,
+            "in_the_start": false
+          },
+          {
+            "during_request": 8,
+            "checkpoint_at_token": 10176,
+            "in_the_start": false
+          }
+        ]
+      }
+    },
+    {
+      "task": "fix-syntax-error",
+      "in_the_system_message": {
+        "result": "pass",
+        "seconds": 568.4,
+        "requests": 4,
+        "tool_calls": 3,
+        "malformed_tool_calls": 0,
+        "tokens_written": 432,
+        "first_token_s": 440.8,
+        "reading_s": 477.1,
+        "writing_s": 88.2,
+        "first_request": {
+          "prompt_tokens": 9845,
+          "from_the_cache": 0
+        }
+      },
+      "in_the_first_note": {
+        "result": "pass",
+        "seconds": 636.3,
+        "requests": 4,
+        "tool_calls": 3,
+        "malformed_tool_calls": 0,
+        "tokens_written": 304,
+        "first_token_s": 514,
+        "reading_s": 564.1,
+        "writing_s": 68.9,
+        "first_request": {
+          "prompt_tokens": 9917,
+          "from_the_cache": 0
+        },
+        "checkpoints_the_server_erased": []
+      }
+    },
+    {
+      "task": "note-one-fact",
+      "in_the_system_message": {
+        "result": "pass",
+        "seconds": 525.6,
+        "requests": 3,
+        "tool_calls": 2,
+        "malformed_tool_calls": 0,
+        "tokens_written": 214,
+        "first_token_s": 445,
+        "reading_s": 479.9,
+        "writing_s": 43.5,
+        "first_request": {
+          "prompt_tokens": 9859,
+          "from_the_cache": 0
+        }
+      },
+      "in_the_first_note": {
+        "result": "pass",
+        "seconds": 141.1,
+        "requests": 3,
+        "tool_calls": 2,
+        "malformed_tool_calls": 0,
+        "tokens_written": 271,
+        "first_token_s": 40.9,
+        "reading_s": 79.3,
+        "writing_s": 59.4,
+        "first_request": {
+          "prompt_tokens": 9933,
+          "from_the_cache": 9401
+        },
+        "checkpoints_the_server_erased": []
+      }
+    },
+    {
+      "task": "run-script-save-output",
+      "in_the_system_message": {
+        "result": "pass",
+        "seconds": 522.1,
+        "requests": 3,
+        "tool_calls": 2,
+        "malformed_tool_calls": 0,
+        "tokens_written": 326,
+        "first_token_s": 441.4,
+        "reading_s": 453,
+        "writing_s": 65.9,
+        "first_request": {
+          "prompt_tokens": 9849,
+          "from_the_cache": 0
+        }
+      },
+      "in_the_first_note": {
+        "result": "pass",
+        "seconds": 109.7,
+        "requests": 3,
+        "tool_calls": 2,
+        "malformed_tool_calls": 0,
+        "tokens_written": 278,
+        "first_token_s": 36.8,
+        "reading_s": 49,
+        "writing_s": 58.6,
+        "first_request": {
+          "prompt_tokens": 9918,
+          "from_the_cache": 9401
+        },
+        "checkpoints_the_server_erased": []
+      }
+    }
+  ],
+  "wrong_paths": {
+    "lean_set": {
+      "calls": 28,
+      "not_successful": 2,
+      "named_a_workspace_folder": 1,
+      "named_a_workspace_folder_and_succeeded": 0,
+      "repeated_the_working_folder": 0,
+      "repeated_the_working_folder_and_succeeded": 0,
+      "tasks_with_a_wrong_path": [
+        {
+          "task": "fix-syntax-error",
+          "calls": 4,
+          "not_successful": 1,
+          "named_a_workspace_folder": 1,
+          "named_a_workspace_folder_and_succeeded": 0,
+          "repeated_the_working_folder": 0,
+          "repeated_the_working_folder_and_succeeded": 0
+        }
+      ]
+    },
+    "full_set_in_the_system_message": {
+      "calls": 32,
+      "not_successful": 5,
+      "named_a_workspace_folder": 4,
+      "named_a_workspace_folder_and_succeeded": 0,
+      "repeated_the_working_folder": 0,
+      "repeated_the_working_folder_and_succeeded": 0,
+      "tasks_with_a_wrong_path": [
+        {
+          "task": "create-small-module",
+          "calls": 5,
+          "not_successful": 2,
+          "named_a_workspace_folder": 2,
+          "named_a_workspace_folder_and_succeeded": 0,
+          "repeated_the_working_folder": 0,
+          "repeated_the_working_folder_and_succeeded": 0
+        },
+        {
+          "task": "fix-one-line-bug",
+          "calls": 8,
+          "not_successful": 3,
+          "named_a_workspace_folder": 2,
+          "named_a_workspace_folder_and_succeeded": 0,
+          "repeated_the_working_folder": 0,
+          "repeated_the_working_folder_and_succeeded": 0
+        }
+      ]
+    },
+    "full_set_in_the_first_note": {
+      "calls": 53,
+      "not_successful": 8,
+      "named_a_workspace_folder": 0,
+      "named_a_workspace_folder_and_succeeded": 0,
+      "repeated_the_working_folder": 4,
+      "repeated_the_working_folder_and_succeeded": 2,
+      "tasks_with_a_wrong_path": [
+        {
+          "task": "create-small-module",
+          "calls": 23,
+          "not_successful": 6,
+          "named_a_workspace_folder": 0,
+          "named_a_workspace_folder_and_succeeded": 0,
+          "repeated_the_working_folder": 4,
+          "repeated_the_working_folder_and_succeeded": 2
+        }
+      ]
+    }
+  }
+}

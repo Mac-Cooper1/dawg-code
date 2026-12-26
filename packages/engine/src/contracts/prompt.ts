@@ -5,6 +5,7 @@
  * "Context accounting and compaction".
  */
 import type { ContentPart, PermissionMode, TaskItem } from "@dawg/protocol";
+import type { ProjectTextPlacement } from "../prompt/project-text.ts";
 import type { PromptSetId } from "../prompt/sets.ts";
 import type { Message, SystemMessage, UserMessage } from "./messages.ts";
 import type { ModelClient, ModelUsage, SamplingParams, ToolSchema } from "./model.ts";
@@ -64,6 +65,11 @@ export type SystemNote =
     }
   /** An instruction file that applies to a directory the model has just started working in. */
   | { type: "instructions_added"; path: string; content: string }
+  /**
+   * The project's text as it is now (../prompt/project-text.ts), for a session that has it in its
+   * notes and whose newest copy is another. Empty: there is none any more.
+   */
+  | { type: "project_text"; text: string }
   /** The model has made the same call with the same result several times running. */
   | { type: "repeating"; toolName: string; times: number }
   /** The reply stopped because it reached the output limit. */
@@ -109,8 +115,12 @@ export interface PromptAssembler {
      */
     style?: { name: string; prompt: string; keepCodingInstructions: boolean };
   }): PromptPrefix;
-  /** The session-context message: written once at session start and never rewritten. */
-  sessionContext(environment: SessionEnvironment): UserMessage;
+  /**
+   * The session-context message: written once at session start and never rewritten, but for
+   * `projectText`. That is the project's text (../prompt/project-text.ts) for a session that has it
+   * here and not in the prefix; it goes after the context, and a compaction brings it up to date.
+   */
+  sessionContext(environment: SessionEnvironment, projectText?: string): UserMessage;
   /** Renders a note as a message to append to history. */
   note(note: SystemNote): UserMessage;
   /**
@@ -208,4 +218,9 @@ export interface ModelProfile {
    * person chose a set.
    */
   promptSet: PromptSetId;
+  /**
+   * Where a coding session that opens with this model has the project's own text
+   * (../prompt/project-text.ts), unless the person chose a place.
+   */
+  projectText: ProjectTextPlacement;
 }

@@ -165,6 +165,7 @@ import {
   loadMemoryIndex,
   type MemoryIndex,
   memoryDirectory,
+  renderMemoryGuidance,
   renderMemoryPrompt,
 } from "../memory/index.ts";
 import {
@@ -196,6 +197,15 @@ import { readDeniedBy } from "../permissions/index.ts";
 import { AutoVerify } from "../preview/auto-verify.ts";
 import { PREVIEW_TOOL_NAMES, previewElements } from "../preview/tools.ts";
 import { toToolSchema } from "../prompt/assembler.ts";
+import {
+  chooseProjectText,
+  knownProjectText,
+  type NotedProjectText,
+  type ProjectTextPlacement,
+  projectTextIn,
+  renderProjectText,
+  withProjectText,
+} from "../prompt/project-text.ts";
 import {
   choosePromptSet,
   getPromptSet,
@@ -363,6 +373,12 @@ export interface RuntimeInit {
    * the session is open. Absent for a dawg's sessions and subagents, which have no set.
    */
   promptSet?: PromptSetId;
+  /**
+   * Where a main coding session has the project's own text (../prompt/project-text.ts): chosen by
+   * `start` with the set, and fixed as it is. Absent: in the system message, as in every other
+   * session (a fork has its parent's, from its role).
+   */
+  projectText?: ProjectTextPlacement;
   /** A main session's subagents; loaded from its folders when left out. */
   agents?: SubagentManager;
   /** Added (round 5): the output style (../output-styles); read from its folders when left out. */
@@ -507,6 +523,30 @@ function sleep(ms: number, signal: AbortSignal): Promise<void> {
   });
 }
 
+/**
+ * What a main coding session starts with, from the engine's options, the environment and the model
+ * it opens with (../prompt): its prompt set, and where it has the project's own text. `problems`
+ * are sentences for the person about values that were ignored.
+ */
+export function chooseStart(
+  ctx: EngineContext,
+  { settings, connection }: Pick<RuntimeInit, "settings" | "connection">,
+): { set: PromptSet; projectText: ProjectTextPlacement; problems: string[] } {
+  const profile = ctx.profileFor(connection.client.endpoint);
+  const environments = [process.env, settings.env];
+  const set = choosePromptSet({ option: ctx.promptSet, environments, profile: profile.promptSet });
+  const projectText = chooseProjectText({
+    option: ctx.projectText,
+    environments,
+    profile: profile.projectText,
+  });
+  return {
+    set: getPromptSet(set.id),
+    projectText: projectText.id,
+    problems: [set.problem, projectText.problem].filter((problem) => problem !== null),
+  };
+}
+
 export class SessionRuntime {
   readonly id: string;
   /** The session's primary working directory (absolute). */
@@ -538,6 +578,12 @@ export class SessionRuntime {
   #unwatch: (() => void) | null = null;
   /** The instruction files as rendered into the prefix, for the context breakdown. */
   #instructionsText: string;
+  /**
+   * The project's text when the session has it in its notes, and so not in the prefix
+   * (../prompt/project-text.ts); null where it is in the prefix. The model is given it again when
+   * the copy it goes by is another (`#tellProjectText`).
+   */
+  #projectText: NotedProjectText | null = null;
   #prefix: PromptPrefix;
   /**
    * The tools this session offers, decided once when it opens (`ToolDefinition.offered`): the
@@ -738,6 +784,8 @@ export class SessionRuntime {
 
   /** What the model was last told, read back from the view (see known.ts). */
   #knownMode: PermissionMode;
+  /** The copy of the project's text it goes by; only followed with `#projectText`. */
+  #knownProjectText = "";
   #knownDate: string;
   readonly #startDate: string;
   #planApprovedInto: PermissionMode | null = null;
@@ -768,7 +816,7 @@ export class SessionRuntime {
   /** Context size right after the latest compaction or trim. */
   #compactedTo: number | null = null;
   /** Estimated tokens of each message, which never changes once it is in history. */
-  readonly #messageTokens = new WeakMap<Message, number>();
+  readonly #messageTokens = new WeakMap<Message, { whole: number; projectText: number }>();
   /** Estimated tokens of the prefix's parts, for the prefix they were measured on. */
   #prefixTokens: {
     prefix: PromptPrefix;
@@ -1078,6 +1126,15 @@ export class SessionRuntime {
       this.#memoryPrompt =
         this.#memoryPrompt === "" ? agentMemory : `${this.#memoryPrompt}\n\n${agentMemory}`;
     }
+    // With the project's text in the session's notes, the prefix has none of it: only how to keep
+    // a memory, which is the same in every project.
+    if (init.projectText === "note") {
+      const from = (instructions: string) =>
+        renderProjectText({ instructions, memory: this.#memory, agentMemory });
+      this.#projectText = { now: from(this.#instructionsText), from };
+      this.#memoryPrompt = this.#memory === null ? "" : renderMemoryGuidance();
+    } else this.#projectText = role?.fork?.projectText ?? null;
+    if (this.#projectText !== null) this.#instructionsText = "";
     // Always given by `start`, which opens it from the session's folder.
     this.#checkpoints = init.checkpoints as CheckpointStore;
     // Round 8 review: a rewind is not led out of the session's folders by a link.
@@ -1127,6 +1184,7 @@ export class SessionRuntime {
       this.#startDate,
       localDate(ctx.clock()),
     );
+    if (this.#projectText !== null) this.#knownProjectText = knownProjectText(snapshot.view);
     const window = init.connection.client.endpoint.contextWindow;
     this.#usage = new UsageTracker(window, usageFromRecords(records, window));
     this.#usage.compactAt = this.#compactAt();
@@ -1161,15 +1219,8 @@ export class SessionRuntime {
     const cwd = init.dawg?.home ?? init.writer.snapshot.meta.cwd;
     const confined = init.dawg !== undefined || init.confinement !== undefined;
     // What a main coding session starts with, from the model it opens with (../prompt/sets.ts).
-    const chosen =
-      init.subagent !== undefined || confined
-        ? null
-        : choosePromptSet({
-            option: init.ctx.promptSet,
-            environments: [process.env, init.settings.env],
-            profile: init.ctx.profileFor(init.connection.client.endpoint).promptSet,
-          });
-    const set = chosen === null ? null : getPromptSet(chosen.id);
+    const chosen = init.subagent !== undefined || confined ? null : chooseStart(init.ctx, init);
+    const set = chosen?.set ?? null;
     // Round 5: the plugins in force, read once for the session (../plugins). Their MCP servers
     // join through the MCP manager; their other parts feed the loaders below.
     const plugins =
@@ -1207,7 +1258,7 @@ export class SessionRuntime {
         ? init.memory
         : set?.memory === false
           ? null
-          : await SessionRuntime.#loadMemory(init, init.sidecar?.projectDir ?? cwd);
+          : await SessionRuntime.loadMemory(init, init.sidecar?.projectDir ?? cwd);
     const agents =
       init.subagent !== undefined || !init.ctx.subagents
         ? undefined
@@ -1276,7 +1327,7 @@ export class SessionRuntime {
           }).catch(() => null);
     const runtime = new SessionRuntime({
       ...init,
-      ...(set === null ? {} : { promptSet: set.id }),
+      ...(chosen === null ? {} : { promptSet: chosen.set.id, projectText: chosen.projectText }),
       ...(plugins === null ? {} : { pluginParts: plugins }),
       languageServers,
       skills,
@@ -1341,11 +1392,10 @@ export class SessionRuntime {
     if ((init.startSource ?? "resume") === "startup" && main !== null) {
       runtime.#initialPrompt = main.initialPrompt;
     }
-    const ignored = chosen?.problem ?? null;
     for (const text of [
       ...(init.startNotices ?? []),
       ...(main?.notes ?? []),
-      ...(ignored === null ? [] : [ignored]),
+      ...(chosen?.problems ?? []),
     ]) {
       runtime.#emit("error", { turnId: null, error: errorInfo("other", text, null, false) });
     }
@@ -1849,10 +1899,13 @@ export class SessionRuntime {
     };
   }
 
-  /** The prefix's parts of `#contextEstimate`: the estimate for a request with no messages. */
+  /**
+   * The prefix's parts of `#contextEstimate`: the estimate for a request with no messages, with the
+   * project's text, which every request carries whether it is in the prefix or in a note.
+   */
   #contextPrefix(): Omit<ContextBreakdown, "messages"> {
     const { messages: _none, ...prefix } = this.#contextEstimate([]);
-    return prefix;
+    return { ...prefix, instructions: prefix.instructions + this.#projectTextTokens() };
   }
 
   // -------------------------------------------------------------------------------------------
@@ -2878,7 +2931,10 @@ export class SessionRuntime {
   }
 
   /** MEMORY.md for a session about to open, or null when auto memory is off for it. */
-  static async #loadMemory(init: RuntimeInit, projectDir: string): Promise<MemoryIndex | null> {
+  static async loadMemory(
+    init: Pick<RuntimeInit, "ctx" | "settings">,
+    projectDir: string,
+  ): Promise<MemoryIndex | null> {
     if (!init.ctx.autoMemory) return null;
     if (!(await autoMemoryEnabled(init.settings.files))) return null;
     try {
@@ -2911,6 +2967,8 @@ export class SessionRuntime {
       })
       .catch(() => ({ blocked: null, instructions: [] as string[] }));
     if (input.signal.aborted) return { outcome: "interrupted", summary: null, error: null };
+    // The summary is made with the project's text as it is now, even just after a resume.
+    await this.#tellProjectText();
     const before = Math.round(await this.#predictContext());
     const window = this.#contextWindow();
     if (pre.blocked !== null) {
@@ -2991,8 +3049,11 @@ export class SessionRuntime {
       const kept = input.from === undefined ? [] : this.#writer.snapshot.view.slice(0, input.from);
       const view =
         input.from === undefined
-          ? result.messages
-          : [...kept, partialSummaryNote(result.summary, this.tasks)];
+          ? this.#withProjectText(result.messages, "rebuilt")
+          : this.#withProjectText(
+              [...kept, partialSummaryNote(result.summary, this.tasks)],
+              "kept",
+            );
       const messages = withSkillsReattached(view, this.#skills, (text) =>
         ctx.assembler.note({ type: "text", text }),
       );
@@ -3097,6 +3158,7 @@ export class SessionRuntime {
     const view = this.#writer.snapshot.view;
     this.#usage.split(this.#contextEstimate(view));
     this.#knownMode = knownMode(view, this.#ctx.assembler);
+    if (this.#projectText !== null) this.#knownProjectText = knownProjectText(view);
     this.#knownDate = knownDate(
       view,
       this.#ctx.assembler,
@@ -3124,7 +3186,9 @@ export class SessionRuntime {
         messages: [this.#prefix.system],
         tools: this.#prefix.tools,
       });
-      if (used - prefixTokens < window * MIN_HISTORY_SHARE) return "ok";
+      // Nor does it shrink the project's text, which stays when that is in the first note.
+      const kept = prefixTokens + this.#projectTextTokens();
+      if (used - kept < window * MIN_HISTORY_SHARE) return "ok";
       const floor = this.#compactedTo;
       if (floor !== null && used - floor < window * MIN_GROWTH_BEFORE_RECOMPACTION) return "ok";
       // A single oversized result is trimmed before compaction is considered.
@@ -3277,6 +3341,11 @@ export class SessionRuntime {
       externalImports: ctx.externalImports,
     });
     this.#instructionsText = renderInstructions(this.#instructions.files);
+    if (this.#projectText !== null) {
+      const { from } = this.#projectText;
+      this.#projectText = { now: from(this.#instructionsText), from };
+      this.#instructionsText = "";
+    }
     // Round 5: a compaction rebuilds the prefix anyway, so a newly chosen output style applies.
     if (this.#styleApplies() && this.#confined === null) {
       this.#style = (
@@ -3930,9 +3999,25 @@ export class SessionRuntime {
     this.#refreshStatus();
   }
 
+  /** Estimated tokens of a text inside a message. */
+  #textTokens(text: string): number {
+    const cost = (words: string) =>
+      this.#ctx.estimator.estimate({
+        messages: [{ role: "user", kind: "note", content: [{ type: "text", text: words }] }],
+        tools: [],
+      });
+    return text === "" ? 0 : Math.max(0, Math.round(cost(text) - cost("")));
+  }
+
+  /** Those of the project's text as it is now, when it is in the session's notes; else 0. */
+  #projectTextTokens(): number {
+    return this.#textTokens(this.#projectText?.now ?? "");
+  }
+
   /**
    * Estimated tokens of each part of a request holding `view`. Instruction files are rendered
-   * into the system message; they are counted apart from the rest of it.
+   * into the system message; they are counted apart from the rest of it, and so are those in a
+   * note of the view (../prompt/project-text.ts), apart from the conversation.
    */
   #contextEstimate(view: readonly Message[]): ContextBreakdown {
     const estimator = this.#ctx.estimator;
@@ -3967,15 +4052,19 @@ export class SessionRuntime {
       this.#prefixTokens = prefix;
     }
     let messages = 0;
+    let { instructions } = prefix.parts;
     for (const message of view) {
       let tokens = this.#messageTokens.get(message);
       if (tokens === undefined) {
-        tokens = cost([message]);
+        const whole = cost([message]);
+        const projectText = Math.min(whole, this.#textTokens(projectTextIn(message) ?? ""));
+        tokens = { whole, projectText };
         this.#messageTokens.set(message, tokens);
       }
-      messages += tokens;
+      messages += tokens.whole - tokens.projectText;
+      instructions += tokens.projectText;
     }
-    return { ...prefix.parts, messages };
+    return { ...prefix.parts, instructions, messages };
   }
 
   /**
@@ -4285,6 +4374,32 @@ export class SessionRuntime {
     await this.#writer.appendMessage(origin === undefined ? message : { ...message, origin });
     if (note.type === "mode_changed" || note.type === "plan_approved") this.#knownMode = note.mode;
     if (note.type === "date_changed") this.#knownDate = note.date;
+    if (note.type === "project_text") this.#knownProjectText = note.text;
+  }
+
+  /**
+   * Gives the model the project's text as it is now, when the session has it in its notes and the
+   * copy the model goes by is another: the files changed since, or the session was made with the
+   * text in its system message. Only at a safe point (`#flushNotes`).
+   */
+  async #tellProjectText(): Promise<void> {
+    const text = this.#projectText?.now;
+    if (text === undefined || text === this.#knownProjectText) return;
+    await this.#appendNote({ type: "project_text", text });
+  }
+
+  /**
+   * A compaction's view with the project's text as it is now, for a session that has it in its
+   * notes. A view "rebuilt" from its first message has it there, in place of every copy; one whose
+   * start is "kept" word for word gets a note at its end when its newest copy is another.
+   */
+  #withProjectText(view: readonly Message[], start: "rebuilt" | "kept"): readonly Message[] {
+    const text = this.#projectText?.now;
+    if (text === undefined) return view;
+    const renewed = start === "rebuilt" ? withProjectText(view, text) : null;
+    if (renewed !== null) return renewed;
+    if (text === knownProjectText(view)) return view;
+    return [...view, this.#ctx.assembler.note({ type: "project_text", text })];
   }
 
   /**
@@ -4292,6 +4407,7 @@ export class SessionRuntime {
    * all in history. Never between a call and its result.
    */
   async #flushNotes(): Promise<void> {
+    await this.#tellProjectText();
     const today = localDate(this.#ctx.clock());
     if (today !== this.#knownDate) await this.#appendNote({ type: "date_changed", date: today });
     const approved = this.#planApprovedInto;
@@ -6311,6 +6427,7 @@ export class SessionRuntime {
         prefix: this.#prefix,
         tools: this.#tools.filter((t) => t !== this.#output?.tool),
         toolMap: new Map([...this.#toolMap].filter(([, t]) => t !== this.#output?.tool)),
+        projectText: this.#projectText,
         view: this.#writer.snapshot.view,
       }),
       offeredTools: () => this.#baseTools,

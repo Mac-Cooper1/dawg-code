@@ -18,5 +18,7 @@ export {
   memoryDirectory,
   memoryIndexOf,
   memoryProjectRoot,
+  renderMemoryFolder,
+  renderMemoryGuidance,
   renderMemoryPrompt,
 } from "./memory.ts";

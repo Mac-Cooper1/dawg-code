@@ -72,6 +72,7 @@ describe("model profiles", () => {
         "compactionThreshold",
         "parallelToolCalls",
         "promptSet",
+        "projectText",
       ]),
     );
   });
@@ -114,6 +115,11 @@ describe("model profiles", () => {
     const lean = listModelProfileIds().filter((id) => getModelProfile(id).promptSet === "lean");
     expect(lean).toEqual(["qwen3.5", "ornith-1.5"]);
     expect(DEFAULT_PROFILE.promptSet).toBe("full");
+  });
+
+  test("every model has the project's text in the system message", () => {
+    const profiles = [DEFAULT_PROFILE, ...listModelProfileIds().map((id) => getModelProfile(id))];
+    expect(new Set(profiles.map((profile) => profile.projectText))).toEqual(new Set(["start"]));
   });
 
   test("hands out copies", () => {

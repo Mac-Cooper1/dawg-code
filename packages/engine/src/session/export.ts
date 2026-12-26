@@ -3,6 +3,7 @@
  * compaction later removed from the model's view.
  */
 import type { ContentPart, TurnOrigin } from "@dawg/protocol";
+import { projectTextIn } from "../prompt/project-text.ts";
 import type { MetaRecord, SessionRecord, StateChanges } from "./records.ts";
 import { replay } from "./replay.ts";
 
@@ -108,6 +109,10 @@ function header(meta: MetaRecord, title: string | null): string {
   return lines.join("\n");
 }
 
+/** In place of the project's text in a note (../prompt/project-text.ts). */
+const PROJECT_TEXT_LEFT_OUT =
+  "[The instruction files and the project's memory were given here. They are not exported.]";
+
 /** "Prompt", or what started a turn the engine started by itself. */
 function promptHeading(origin: TurnOrigin | undefined): string {
   if (origin === undefined) return "Prompt";
@@ -137,7 +142,12 @@ export function renderMarkdown(
         break;
       case "note": {
         const message = record.message;
-        const text = message.role === "system" ? message.content : partsAsMarkdown(message.content);
+        const whole =
+          message.role === "system" ? message.content : partsAsMarkdown(message.content);
+        // The person's instruction files and memory stay out of a file that may be shared, as they
+        // do when the session has them in its system message, which is not in the transcript.
+        const own = projectTextIn(message) ?? "";
+        const text = own === "" ? whole : whole.replace(own, () => PROJECT_TEXT_LEFT_OUT);
         // A monitor's lines delivered during a turn are quoted output, not a note.
         const output =
           message.role === "user" &&

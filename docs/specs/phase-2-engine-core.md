@@ -187,6 +187,27 @@ A session's set is chosen when it opens, from the first of these that names one:
 
 The set is **fixed while the session is open**, since the tools are part of the cached prefix: a model switch keeps it. Resuming a session opens it afresh, so it is chosen again. Sets are for main coding sessions. A dawg's sessions and subagents have their own rules for their tools, and no set. `SessionSnapshot.promptSet` tells clients which one a session has.
 
+#### Where a project's text goes (added later, 0.1.1)
+
+A project's own text is its instruction files (the person's and the project's), its memory folder's path with what `MEMORY.md` held, and the memory of an agent the session runs as. In the system message it makes the start of every request differ from one project to the next, so a slow Mac reads the start again for each project, and each project gets a saved start of its own. There are two places for it (`packages/engine/src/prompt/project-text.ts`):
+
+- `start`: in the system message, as segment 3 above. The default for every model.
+- `note`: in the session's first note, after the session context. The system message keeps how to keep a memory, in words that name no folder. The core instructions, tool guidance, skills, MCP servers and output style stay where they are.
+
+With `note`, two projects have the same system message and tools, as long as neither has skills, agents, MCP servers or an output style of its own: those are still in the start (a project's agents are listed in the `Agent` tool). The note says that the instruction files are part of the model's instructions and win over the defaults in the system message. Note markers in the text are quoted, as in every note.
+
+The place is chosen when a session opens, in the order of a prompt set: the engine option `projectText` (`--project-text`), then `DAWG_PROJECT_TEXT` (`start`, `note` or `auto`) in the environment and in the settings' `env`, then `ModelProfile.projectText`. It is for main coding sessions. A subagent and a dawg's sessions have their text in the system message as before. A fork has its parent's start and history, so it has the note.
+
+**The model's newest copy is the current one.** What it was given is read back from its view and compared with the text as it is now:
+
+- **A new session** has it in the first note.
+- **A resumed session** whose newest copy is another one, or which has none because it was made with `start`, gets a note with the whole text. The note says that it replaces every earlier copy. It is written at the next safe point, so a session that is only opened and looked at gets nothing.
+- **A compaction** reads the instruction files again and puts the text into the first note, in place of the old copy. Copies given since are left out of the turns it keeps. "Summarise from here" leaves the first note alone and adds a note when the text changed.
+- **Memory** is read when a session opens or is resumed, never at a compaction.
+- With nothing changed, a resume and a compaction add nothing.
+
+A session made with `note` and resumed with `start` has the text in both places. The context breakdown counts the text as instructions wherever it is, and `SessionSnapshot.contextPrefix` includes it, since every request carries it. Clients are not sent it, and `/export` leaves it out. `start` stays the default until the eval suite has compared the two (`evals/README.md`, `--project-text`).
+
 ### Tools
 
 Names and input fields follow Claude Code's public tool reference so that permission rules and, later, hooks written for it keep working. Limits below are the documented ones; they are settings, not constants.

@@ -2,7 +2,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { splitArgs } from "../proc.ts";
 import { executeLaunch, requireEndpoint, slugify } from "./launch.ts";
-import type { AgentAdapter, LaunchSpec, PromptSet, RunContext } from "./types.ts";
+import type { AgentAdapter, LaunchSpec, ProjectText, PromptSet, RunContext } from "./types.ts";
 
 export interface ExternalAdapterOptions {
   /** Override the executable (default: the tool's usual command name on PATH). */
@@ -11,6 +11,8 @@ export interface ExternalAdapterOptions {
   effort?: string;
   /** Prompt set to start with. Only the dawg adapter passes it on. */
   promptSet?: PromptSet;
+  /** Where to have the project's text. Only the dawg adapter passes it on. */
+  projectText?: ProjectText;
   /** Extra features to claim, for example when testing a newer build of the tool. */
   features?: readonly string[];
 }
@@ -296,6 +298,7 @@ export function buildDawgLaunch(
   bin?: string,
   effort?: string,
   promptSet?: PromptSet,
+  projectText?: ProjectText,
 ): LaunchSpec {
   const ep = requireEndpoint(ctx, "dawg");
   const [command, prefix] =
@@ -321,6 +324,8 @@ export function buildDawgLaunch(
       ...(effort === undefined ? [] : ["--effort", effort]),
       // Without it, dawg picks a prompt set by the model.
       ...(promptSet === undefined ? [] : ["--prompt-set", promptSet]),
+      // Likewise the place of the project's text.
+      ...(projectText === undefined ? [] : ["--project-text", projectText]),
     ],
     env: {
       DAWG_API_KEY: ep.apiKey,
@@ -333,6 +338,6 @@ export function buildDawgLaunch(
 
 export function dawgAdapter(opts: ExternalAdapterOptions = {}): AgentAdapter {
   return adapter("dawg", [...(opts.features ?? [])], (ctx) =>
-    buildDawgLaunch(ctx, opts.bin, opts.effort, opts.promptSet),
+    buildDawgLaunch(ctx, opts.bin, opts.effort, opts.promptSet, opts.projectText),
   );
 }

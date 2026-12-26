@@ -16,6 +16,7 @@ import type { RequestWaits } from "../contracts/model.ts";
 import type { PermissionState } from "../contracts/permissions.ts";
 import type { PromptPrefix } from "../contracts/prompt.ts";
 import type { AnyTool, ElicitationRequest } from "../contracts/tools.ts";
+import type { NotedProjectText } from "../prompt/project-text.ts";
 import type { SessionWork } from "../runtime/work.ts";
 import type { AgentMcpAccess } from "./mcp.ts";
 import type { AgentMemory } from "./memory.ts";
@@ -32,6 +33,11 @@ export interface SubagentRole {
     prefix: PromptPrefix;
     tools: readonly AnyTool[];
     toolMap: ReadonlyMap<string, AnyTool>;
+    /**
+     * Its parent's project text, when the parent has it in its notes and so not in `prefix`
+     * (../prompt/project-text.ts): the fork keeps it true in its own copy of them.
+     */
+    projectText?: NotedProjectText | null;
   } | null;
   /** The tools it gets, from those a session would offer (ignored for a fork). */
   tools(offered: readonly AnyTool[]): readonly AnyTool[];

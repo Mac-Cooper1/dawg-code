@@ -119,6 +119,9 @@ function levelsOf(rows: readonly ResultRow[]): number[] {
 const row = (cells: readonly string[]) => `| ${cells.join(" | ")} |`;
 const cmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
+/** A group's agent, model, prompt set and place of the project's text; "" where it has none. */
+const partsOf = (key: string) => key.split("\u0000") as [string, string, string, string];
+
 export interface ReportInput {
   rows: readonly ResultRow[];
   /** Source file paths; only their base names are printed. */
@@ -126,14 +129,14 @@ export interface ReportInput {
 }
 
 /**
- * Aggregates result rows into a Markdown scoreboard: one section per agent, model and prompt set
- * with the pass rate per task, per level and overall, per-run medians for the cost metrics, the
- * waits and the speeds, and skipped tasks and errors listed. Output depends only on the rows (sorted), never on time or input order.
+ * Aggregates result rows into a Markdown scoreboard: one section per agent, model, prompt set and
+ * place of the project's text, with the pass rate per task, per level and overall, per-run medians
+ * for the cost metrics, the waits and the speeds, and skipped tasks and errors listed. Output depends only on the rows (sorted), never on time or input order.
  */
 export function renderReport(input: ReportInput): string {
   const groups = new Map<string, ResultRow[]>();
   for (const r of input.rows) {
-    const key = [r.agent, r.model, r.prompt_set ?? ""].join("\u0000");
+    const key = [r.agent, r.model, r.prompt_set ?? "", r.project_text ?? ""].join("\u0000");
     const list = groups.get(key) ?? [];
     list.push(r);
     groups.set(key, list);
@@ -151,21 +154,32 @@ export function renderReport(input: ReportInput): string {
   }
 
   out.push(
-    row(["Agent", "Model", "Prompt set", "Passed", "Pass rate", "Tasks", "Skipped", "Errors"]),
+    row([
+      "Agent",
+      "Model",
+      "Prompt set",
+      "Project text",
+      "Passed",
+      "Pass rate",
+      "Tasks",
+      "Skipped",
+      "Errors",
+    ]),
   );
-  out.push(row(Array(8).fill("---")));
+  out.push(row(Array(9).fill("---")));
   for (const key of keys) {
     const rows = groups.get(key) as ResultRow[];
     const ran = rows.filter((r) => r.status !== "skipped");
     const s = stats(ran);
     const taskCount = new Set(ran.map((r) => r.task)).size;
     const skipped = new Set(rows.filter((r) => r.status === "skipped").map((r) => r.task)).size;
-    const [agent, model, promptSet] = key.split("\u0000") as [string, string, string];
+    const [agent, model, promptSet, projectText] = partsOf(key);
     out.push(
       row([
         agent,
         model,
         promptSet || DASH,
+        projectText || DASH,
         `${s.passed}/${s.total}`,
         fmtRate(s.passed, s.total),
         String(taskCount),
@@ -192,8 +206,10 @@ export function renderReport(input: ReportInput): string {
 
   for (const key of keys) {
     const rows = groups.get(key) as ResultRow[];
-    const [agent, model, promptSet] = key.split("\u0000") as [string, string, string];
-    out.push(`## ${agent} / ${model}${promptSet ? ` / ${promptSet} set` : ""}`, "");
+    const [agent, model, promptSet, projectText] = partsOf(key);
+    const start = promptSet ? ` / ${promptSet} set` : "";
+    const place = projectText ? ` / project text: ${projectText}` : "";
+    out.push(`## ${agent} / ${model}${start}${place}`, "");
 
     const meta = (vals: (string | null)[]) =>
       [...new Set(vals.filter((v): v is string => v !== null))].sort(cmp);

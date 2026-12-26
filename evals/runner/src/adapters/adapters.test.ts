@@ -12,6 +12,8 @@ import {
   createAdapter,
   DAWG_CLI_ENTRY,
   launchEnv,
+  type ProjectText,
+  type PromptSet,
   type RunContext,
   unmetRequirements,
 } from "./index.ts";
@@ -259,6 +261,30 @@ describe("prompt sets", () => {
     for (const id of ["reference", "noop", "command", "opencode", "pi", "claude-code"]) {
       expect(() => createAdapter(id, { promptSet: "lean", agentCmd: "x" })).toThrow(
         /--prompt-set is only for --agent dawg/,
+      );
+    }
+  });
+});
+
+describe("the place of the project's text", () => {
+  test("is passed on to dawg; without one, dawg picks", () => {
+    const args = (promptSet?: PromptSet, projectText?: ProjectText) =>
+      buildDawgLaunch(ctx(), undefined, undefined, promptSet, projectText).args;
+    expect(args(undefined, "note").slice(-2)).toEqual(["--project-text", "note"]);
+    expect(args("lean", "start").slice(-4)).toEqual([
+      "--prompt-set",
+      "lean",
+      "--project-text",
+      "start",
+    ]);
+    expect(args("lean")).not.toContain("--project-text");
+  });
+
+  test("every other agent refuses one", () => {
+    expect(createAdapter("dawg", { projectText: "note" }).id).toBe("dawg");
+    for (const id of ["reference", "noop", "command", "opencode", "pi", "claude-code"]) {
+      expect(() => createAdapter(id, { projectText: "note", agentCmd: "x" })).toThrow(
+        /--project-text is only for --agent dawg/,
       );
     }
   });

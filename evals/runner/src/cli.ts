@@ -7,7 +7,9 @@ import {
   ADAPTER_IDS,
   type AgentAdapter,
   createAdapter,
+  PROJECT_TEXTS,
   PROMPT_SETS,
+  type ProjectText,
   type PromptSet,
 } from "./adapters/index.ts";
 import { slugify } from "./adapters/launch.ts";
@@ -72,6 +74,8 @@ run options:
   --agent-features a,b     extra features the agent claims (matched against task 'requires')
   --effort <level>         reasoning effort for --agent dawg (added to each row's label)
   --prompt-set <id>        ${PROMPT_SETS.join(" | ")}: what --agent dawg starts with (default: dawg picks by model)
+  --project-text <place>   ${PROJECT_TEXTS.join(" | ")}: where --agent dawg has the project's instruction files
+                           and memory (default: dawg picks by model)
   --timeout-scale <x>      multiply every task's time limit, e.g. 4 on slow hardware
   --proxy-cmd <command>    how to launch the recording proxy (default: node evals/proxy/src/cli.ts)
 
@@ -116,6 +120,7 @@ const OPTIONS = {
   "agent-features": { type: "string" },
   effort: { type: "string" },
   "prompt-set": { type: "string" },
+  "project-text": { type: "string" },
   levels: { type: "string" },
   "timeout-scale": { type: "string" },
   "proxy-cmd": { type: "string" },
@@ -163,6 +168,15 @@ function promptSetOption(s: string | undefined): PromptSet | undefined {
   return set;
 }
 
+function projectTextOption(s: string | undefined): ProjectText | undefined {
+  if (s === undefined) return undefined;
+  const place = PROJECT_TEXTS.find((x) => x === s.trim());
+  if (place === undefined) {
+    throw new UsageError(`--project-text must be ${PROJECT_TEXTS.join(" or ")} (got "${s}")`);
+  }
+  return place;
+}
+
 function levelsOption(s: string | undefined): TaskLevel[] | undefined {
   if (s === undefined) return undefined;
   const names = list(s) ?? [];
@@ -192,6 +206,7 @@ async function cmdRun(v: Record<string, string | boolean | undefined>): Promise<
   if (!agentId) throw new UsageError("run needs --agent");
   const effort = (v.effort as string | undefined)?.trim() || undefined;
   const promptSet = promptSetOption(v["prompt-set"] as string | undefined);
+  const projectText = projectTextOption(v["project-text"] as string | undefined);
   const levels = levelsOption(v.levels as string | undefined);
   let adapter: ReturnType<typeof createAdapter>;
   try {
@@ -201,6 +216,7 @@ async function cmdRun(v: Record<string, string | boolean | undefined>): Promise<
       features: list(v["agent-features"] as string | undefined),
       ...(effort === undefined ? {} : { effort }),
       ...(promptSet === undefined ? {} : { promptSet }),
+      ...(projectText === undefined ? {} : { projectText }),
     });
   } catch (error) {
     throw new UsageError(error instanceof Error ? error.message : String(error));
@@ -224,7 +240,15 @@ async function cmdRun(v: Record<string, string | boolean | undefined>): Promise<
       throw new UsageError(`none of the ${all} task(s) is of level ${levels.join(" or ")}`);
     }
   }
-  return await runTasks(v, { adapter, tasksDir, ...loaded, label, timeoutScale, promptSet });
+  return await runTasks(v, {
+    adapter,
+    tasksDir,
+    ...loaded,
+    label,
+    timeoutScale,
+    promptSet,
+    projectText,
+  });
 }
 
 /** Runs loaded tasks with an adapter: the endpoint, the proxy, the rows and what is printed. */
@@ -236,9 +260,11 @@ async function runTasks(
     label: string | undefined;
     timeoutScale: number | undefined;
     promptSet?: PromptSet | undefined;
+    projectText?: ProjectText | undefined;
   },
 ): Promise<number> {
-  const { adapter, tasks, errors, tasksDir, label, timeoutScale, promptSet } = input;
+  const { adapter, tasks, errors, tasksDir, label, timeoutScale } = input;
+  const { promptSet, projectText } = input;
   const resultsDir = resolve(
     (v["results-dir"] as string | undefined) ?? join(REPO_ROOT, "evals", "results"),
   );
@@ -299,6 +325,7 @@ async function runTasks(
     label,
     ...(timeoutScale === undefined ? {} : { timeoutScale }),
     ...(promptSet === undefined ? {} : { promptSet }),
+    ...(projectText === undefined ? {} : { projectText }),
     signal: ac.signal,
     onRow: (r) => {
       console.log(formatRow(r));
@@ -589,8 +616,8 @@ export async function main(argv: string[]): Promise<number> {
     return cmd || values.help ? 0 : 2;
   }
   try {
-    // Both change what a scoreboard says was run, so they are refused where they would do nothing.
-    for (const name of ["prompt-set", "levels"] as const) {
+    // They change what a scoreboard says was run, so they are refused where they would do nothing.
+    for (const name of ["prompt-set", "project-text", "levels"] as const) {
       if (values[name] !== undefined && cmd !== "run") {
         throw new UsageError(`--${name} is only for \`run\``);
       }

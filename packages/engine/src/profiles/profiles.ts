@@ -13,6 +13,8 @@
  * - `maxOutputTokens` is a ceiling, not a reservation: the runtime cuts each request's limit to
  *   what is left of the window.
  * - `promptSet`: our choice, from the size of the model and of the window the catalog gives it.
+ * - `projectText` "start", in the system message as ever, until the eval suite has compared the two
+ *   places.
  */
 import type { ModelProfile } from "../contracts/prompt.ts";
 
@@ -56,6 +58,7 @@ const QWEN38: ModelProfileDetails = {
   chatTemplateKwargs: null,
   // A catalog model for large Macs: its window holds the whole start many times over.
   promptSet: "full",
+  projectText: "start",
 };
 
 /**
@@ -93,6 +96,7 @@ const QWEN36: ModelProfileDetails = {
   chatTemplateKwargs: { preserve_thinking: true },
   // As Qwen3.8: a catalog model for large Macs.
   promptSet: "full",
+  projectText: "start",
 };
 
 /**
@@ -130,6 +134,7 @@ const QWEN35: ModelProfileDetails = {
   // full start would take up to a third of that before the person types, and minutes to read on a
   // slow Mac.
   promptSet: "lean",
+  projectText: "start",
 };
 
 /**
@@ -163,6 +168,7 @@ const ORNITH15: ModelProfileDetails = {
   chatTemplateKwargs: null,
   // As Qwen3.5-9B, which it is built on: a 9B model for 16 GB Macs with a 64K window.
   promptSet: "lean",
+  projectText: "start",
 };
 
 /**
@@ -190,6 +196,7 @@ const LAGUNA_XS_21: ModelProfileDetails = {
   chatTemplateKwargs: { enable_thinking: true },
   // As Qwen3.8: a catalog model for larger Macs.
   promptSet: "full",
+  projectText: "start",
 };
 
 /**
@@ -216,6 +223,7 @@ const GPT_OSS: ModelProfileDetails = {
   chatTemplateKwargs: null,
   // As Qwen3.8: a catalog model for larger Macs.
   promptSet: "full",
+  projectText: "start",
 };
 
 /**
@@ -242,6 +250,7 @@ const MINICPM5: ModelProfileDetails = {
   chatTemplateKwargs: { enable_thinking: false },
   // Never read: a helper has no sessions of its own.
   promptSet: "full",
+  projectText: "start",
 };
 
 /** For models not in the catalog (a GGUF loaded by hand, a remote endpoint). */
@@ -260,6 +269,7 @@ export const DEFAULT_PROFILE: ModelProfileDetails = {
   // Nothing says how large an unknown model is, so nothing is taken from it. The person can choose
   // the lean set (DAWG_PROMPT_SET, --prompt-set).
   promptSet: "full",
+  projectText: "start",
 };
 
 const PROFILES: ReadonlyMap<string, ModelProfileDetails> = new Map(

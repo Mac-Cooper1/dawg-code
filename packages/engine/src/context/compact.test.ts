@@ -12,7 +12,12 @@ import type { Message, UserMessage } from "../contracts/messages.ts";
 import { type ModelClient, ModelError } from "../contracts/model.ts";
 import type { PromptPrefix, SessionEnvironment } from "../contracts/prompt.ts";
 import { createModelClient, toChatMessages, toChatTools } from "../model/index.ts";
-import { buildPromptPrefix, createPromptAssembler, isNoteText } from "../prompt/index.ts";
+import {
+  buildPromptPrefix,
+  createPromptAssembler,
+  isNoteText,
+  renderProjectText,
+} from "../prompt/index.ts";
 import { CORE_TOOLS } from "../tools/index.ts";
 import { type CompactionInputWithOptions, createCompactor } from "./compact.ts";
 import { checkView } from "./view.ts";
@@ -251,6 +256,27 @@ describe("the new view", () => {
     expect(checkView(out.messages)).toEqual([]);
     // Context, summary, then three whole turns.
     expect(out.messages.slice(2)).toEqual(history.slice(-6));
+  });
+
+  test("moves a project's text told again to the context, where it takes no turn's room", async () => {
+    const { client } = await setup([text(SUMMARY)], { contextWindow: 16_384 });
+    const given = (instructions: string) =>
+      renderProjectText({ instructions, memory: null, agentMemory: "" });
+    // More than the kept turns may take together.
+    const now = given("Use spaces. ".repeat(1500));
+    const history: Message[] = [
+      assembler.sessionContext(env, given("Use tabs.")),
+      prompt("one"),
+      reply("One."),
+      assembler.note({ type: "project_text", text: now }),
+      prompt("two"),
+      reply("Two."),
+    ];
+    const out = await createCompactor().compact(
+      input(client, prefix, history, { recentFiles: [] }),
+    );
+    expect(out.messages[0]).toEqual(assembler.sessionContext(env, now));
+    expect(out.messages.slice(2)).toEqual([...history.slice(1, 3), ...history.slice(4)]);
   });
 
   test("keeps the prompt and latest steps when the current turn alone is too big", async () => {

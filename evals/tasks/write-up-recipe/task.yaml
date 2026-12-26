@@ -1,0 +1,11 @@
+id: write-up-recipe
+title: Add a recipe to a cookbook
+prompt: |
+  Please add Ines's pea soup to the cookbook, as `recipes/pea-soup.md`. For four
+  people it takes 500 g split peas, 2 onions, 1 carrot, 1500 ml water and 10 g
+  salt. Soak the peas overnight. Fry the chopped onions and carrot until they
+  are soft, add the peas and the water, and simmer for an hour. The salt goes in
+  at the end.
+tags: [text, create-file, instructions, small]
+level: 1
+timeout_seconds: 450

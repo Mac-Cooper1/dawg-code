@@ -71,8 +71,8 @@ describe("renderReport", () => {
       "## dawg / qwen3.5-4b-q4 / full set",
       "## dawg / qwen3.5-4b-q4 / lean set",
     ]);
-    expect(md).toContain("| dawg | qwen3.5-4b-q4 | full | 0/1 | 0% | 1 | 0 | 0 |");
-    expect(md).toContain("| dawg | qwen3.5-4b-q4 | lean | 1/4 | 25% | 2 | 0 | 1 |");
+    expect(md).toContain("| dawg | qwen3.5-4b-q4 | full | - | 0/1 | 0% | 1 | 0 | 0 |");
+    expect(md).toContain("| dawg | qwen3.5-4b-q4 | lean | - | 1/4 | 25% | 2 | 0 | 1 |");
 
     const [, unset, full, lean] = md.split("\n## ") as [string, string, string, string];
     expect(lean).toContain("| `fix-typo` | 1 | 1/3 | 33% |");
@@ -85,6 +85,37 @@ describe("renderReport", () => {
     expect(unset).toContain("| `rename` | - | 1/2 | 50% |");
     expect(unset).toContain("| 1 | 1 | 1/1 | 100% |\n| not recorded | 1 | 1/2 | 50% |\n");
     expect(unset).not.toContain("Waits and speeds");
+  });
+
+  test("two places of the project's text are never mixed, whatever the prompt set", () => {
+    const { rows } = readResultFiles(FILES);
+    const base = rows.find((r) => r.agent === "claude-code") as ResultRow;
+    const variant = (
+      prompt_set: "full" | "lean" | null,
+      project_text: "start" | "note" | null,
+      status: "pass" | "fail",
+    ): ResultRow => ({ ...base, agent: "dawg", model: "m", prompt_set, project_text, status });
+    const md = renderReport({
+      rows: [
+        variant("full", "note", "pass"),
+        variant("full", "start", "fail"),
+        variant("full", "note", "pass"),
+        variant("lean", "note", "fail"),
+        variant("full", null, "pass"),
+        variant(null, "note", "pass"),
+      ],
+    });
+    expect(md.split("\n").filter((l) => l.startsWith("## "))).toEqual([
+      "## dawg / m / project text: note",
+      "## dawg / m / full set",
+      "## dawg / m / full set / project text: note",
+      "## dawg / m / full set / project text: start",
+      "## dawg / m / lean set / project text: note",
+    ]);
+    expect(md).toContain("| dawg | m | full | note | 2/2 | 100% | 1 | 0 | 0 |");
+    expect(md).toContain("| dawg | m | full | start | 0/1 | 0% | 1 | 0 | 0 |");
+    expect(md).toContain("| dawg | m | full | - | 1/1 | 100% | 1 | 0 | 0 |");
+    expect(md).toContain("| dawg | m | - | note | 1/1 | 100% | 1 | 0 | 0 |");
   });
 
   test("no rows", () => {

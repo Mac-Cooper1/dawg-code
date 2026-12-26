@@ -203,9 +203,15 @@ test("says so when the server is not llama-server, or not there", async () => {
   const fake = await startServer({ completion: (res) => res.end('{"choices":[]}') });
   expect(await main(["speed", "--endpoint", fake.origin, "--sizes", "10"])).toBe(1);
   expect(out.join("\n")).toContain("/completion did not answer as llama-server does");
-  server?.closeAllConnections();
-  await new Promise((resolve) => server?.close(resolve));
-  expect(await main(["speed", "--endpoint", fake.origin])).toBe(1);
+
+  // An address that nothing ever answered at. The closed server's own address will not do: a
+  // connection kept alive from the request above can be handed out once more, and the failure
+  // is then ECONNRESET.
+  const gone = http.createServer();
+  await new Promise<void>((resolve) => gone.listen(0, "127.0.0.1", resolve));
+  const { port } = gone.address() as AddressInfo;
+  await new Promise((resolve) => gone.close(resolve));
+  expect(await main(["speed", "--endpoint", `http://127.0.0.1:${port}`])).toBe(1);
   expect(out.join("\n")).toContain("could not reach the server: ECONNREFUSED");
 });
 

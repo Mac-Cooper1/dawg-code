@@ -38,6 +38,7 @@ function refusedOptions(options: CliOptions): string[] {
     options.agents !== null && "--agents",
     options.agent !== null && "--agent",
     options.promptSet != null && "--prompt-set",
+    options.projectText != null && "--project-text",
   ].filter((option): option is string => typeof option === "string");
 }
 

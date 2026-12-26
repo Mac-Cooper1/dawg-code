@@ -2,7 +2,7 @@ import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { slugify } from "./adapters/launch.ts";
-import { PROMPT_SETS } from "./adapters/types.ts";
+import { PROJECT_TEXTS, PROMPT_SETS } from "./adapters/types.ts";
 import { TASK_LEVELS } from "./task.ts";
 
 export const RESULT_SCHEMA_VERSION = 1;
@@ -41,6 +41,8 @@ export const resultRowSchema = z.looseObject({
   label: z.string().nullable(),
   /** The set of instructions and tools dawg was told to start with. Null: it was not told. */
   prompt_set: z.enum(PROMPT_SETS).nullable().default(null),
+  /** Where dawg was told to have the project's text. Null: it was not told. */
+  project_text: z.enum(PROJECT_TEXTS).nullable().default(null),
   task: z.string(),
   /** The task's level when it ran. Null for rows from before levels, and for dawgs tasks. */
   level: z.literal(TASK_LEVELS).nullable().default(null),

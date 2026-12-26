@@ -34,6 +34,7 @@ import type { SlotPool } from "../model/slots.ts";
 import type { SavedStarts } from "../model/starts.ts";
 import type { NpmOptions } from "../plugins/fetch-archives.ts";
 import type { GitOptions } from "../plugins/git.ts";
+import type { ProjectTextPlacement } from "../prompt/project-text.ts";
 import type { PromptSetId } from "../prompt/sets.ts";
 import type { PullRequestOptions } from "../pull-request/tracker.ts";
 import type { Durability } from "../session/index.ts";
@@ -179,6 +180,12 @@ export interface EngineOptions {
    * environment or the settings' `env`, else the set of the model's profile.
    */
   promptSet?: PromptSetId;
+  /**
+   * Where every main coding session has the project's own text (../prompt/project-text.ts), whatever
+   * its model and `DAWG_PROJECT_TEXT` say: the command line's `--project-text`. Default:
+   * `DAWG_PROJECT_TEXT` in the environment or the settings' `env`, else the model's profile.
+   */
+  projectText?: ProjectTextPlacement;
   /** Milliseconds since the epoch. Default `Date.now`. */
   clock?: () => number;
   /** Ids for messages, requests, compactions and calls the model left without one. */

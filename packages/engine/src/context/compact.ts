@@ -14,6 +14,8 @@
  *   (15%) of the window. When even the latest turn does not fit (one long task), its prompt is
  *   kept with as many of its latest steps as fit, cut between steps. Steps are kept whole, so
  *   every kept call has its result.
+ * - A project's text that a later note gave again (../prompt/project-text.ts) goes into the
+ *   session-context message, in place of the copy there, and counts in no turn.
  * - Reasoning in kept turns is kept: Qwen3.8 and Laguna are trained with their earlier reasoning
  *   in context and their cards ask for it. Reasoning and images of older turns go with those
  *   turns into the summary. Images in kept turns are kept.
@@ -44,6 +46,7 @@ import type {
   TokenEstimator,
 } from "../contracts/prompt.ts";
 import { noteMessage } from "../prompt/notes.ts";
+import { withProjectTextFirst } from "../prompt/project-text.ts";
 import { createTokenEstimator, textTokens } from "./estimate.ts";
 import {
   type FilesNotePlan,
@@ -315,7 +318,7 @@ function buildView(
   settings: typeof DEFAULTS,
   window: number,
 ): Message[] {
-  const history = input.history;
+  const history = withProjectTextFirst(input.history);
   const head = history[0];
   const sessionContext = head?.role === "user" && head.kind === "note" ? head : null;
   const from = sessionContext === null ? 0 : 1;

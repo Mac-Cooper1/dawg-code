@@ -1,6 +1,6 @@
 /** Opening the session a run works in: new, `--continue` or `--resume`. */
 
-import { choosePromptSet } from "@dawg/engine";
+import { chooseProjectText, choosePromptSet } from "@dawg/engine";
 import {
   type Client,
   type DawgChatChoice,
@@ -70,6 +70,20 @@ export function promptSetEnvWarning(
 ): string | null {
   if (option != null) return null;
   const { problem } = choosePromptSet({ option: undefined, environments: [env], profile: "full" });
+  return problem === null ? null : `Warning: ${problem}`;
+}
+
+/** The same for a `DAWG_PROJECT_TEXT` that names no place, which `--project-text` settles. */
+export function projectTextEnvWarning(
+  env: Readonly<Record<string, string | undefined>>,
+  option: CliOptions["projectText"],
+): string | null {
+  if (option != null) return null;
+  const { problem } = chooseProjectText({
+    option: undefined,
+    environments: [env],
+    profile: "start",
+  });
   return problem === null ? null : `Warning: ${problem}`;
 }
 
@@ -193,8 +207,12 @@ export async function openSession(
   }
   const warning = contextWindowWarning(snapshot);
   if (warning !== null) log(warning);
-  const ignored = promptSetEnvWarning(process.env, options.promptSet);
-  if (ignored !== null) log(ignored);
+  for (const ignored of [
+    promptSetEnvWarning(process.env, options.promptSet),
+    projectTextEnvWarning(process.env, options.projectText),
+  ]) {
+    if (ignored !== null) log(ignored);
+  }
   return snapshot;
 }
 
