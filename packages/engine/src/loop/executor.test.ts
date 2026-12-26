@@ -322,6 +322,29 @@ describe("the tool executor", () => {
       expect(seen).toEqual({ refuse: [], ran: [] });
     });
 
+    it("fails the call before auto mode's judge is asked about it", async () => {
+      const seen = { refuse: [] as unknown[], ran: [] as unknown[] };
+      // A call only the mode would ask about: the judge would answer in the person's place.
+      const r = await makeHost([picky(seen)], {
+        decide: () => ({ ...asks, classifiable: true }),
+      });
+      let judged = 0;
+      r.host.autoMode = {
+        judge: async () => {
+          judged++;
+          throw new Error("the judge must not be asked");
+        },
+      };
+      const [result] = await executeToolCalls(
+        [ready("Picky", "1", { bad: true })],
+        batch(),
+        r.host,
+      );
+      expect(result?.outcome).toBe("error");
+      expect(judged).toBe(0);
+      expect(seen.ran).toEqual([]);
+    });
+
     it("runs a call whose answer came back after a restart, without asking the tool", async () => {
       const seen = { refuse: [] as unknown[], ran: [] as unknown[] };
       const r = await makeHost([picky(seen)]);
