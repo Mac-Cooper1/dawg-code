@@ -251,6 +251,7 @@ describe("a shortened working directory on disk", () => {
         [
           `Nothing was written: wrong path. A relative path already starts in the working directory, ${cwd}, and this one repeats the end of it.`,
           `Call Write again with file_path "${cwd}/src/new.ts".`,
+          "If the nested folders are what you want, give their full absolute path.",
         ].join("\n"),
       );
       // A new file at the top of the working directory, and one in a folder that is new too.
@@ -262,14 +263,14 @@ describe("a shortened working directory on disk", () => {
       );
     });
 
-    it("ends with what to call, and spells out no other file in the working directory", async () => {
+    it("says what to call, and spells out no other file in the working directory", async () => {
       // A small model copies a path it is shown, so the nested folders are described, not written;
       // and of the wordings tried on one, it followed the one that names tool, parameter and path.
       const { cwd, unique, folders } = await project();
       for (const input of ["code/app/src/new.ts", `/${unique}/code/app/src/new.ts`]) {
         for (const tool of ["Write", "Edit"]) {
           const message = (await newFileRefusal(tool, input, folders)) ?? "";
-          expect(message.split("\n").at(-1)).toBe(
+          expect(message.split("\n")[1]).toBe(
             `Call ${tool} again with file_path "${cwd}/src/new.ts".`,
           );
           expect(message.split(`${cwd}/`)).toHaveLength(2);
@@ -350,6 +351,7 @@ describe("a shortened working directory on disk", () => {
         [
           `Nothing was written: wrong path. A relative path starts in ${cwd}, and this one begins with the end of the working directory ${added}.`,
           `Call Write again with file_path "${added}/a.ts".`,
+          "If the nested folders are what you want, give their full absolute path.",
         ].join("\n"),
       );
       const short = `/${path.basename(top)}/shared/lib/a.ts`;

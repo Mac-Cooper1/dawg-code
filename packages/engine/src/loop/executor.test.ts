@@ -375,17 +375,26 @@ describe("the tool executor", () => {
         [
           `Error: Nothing was written: wrong path. A relative path already starts in the working directory, ${cwd}, and this one repeats the end of it.`,
           `Call Write again with file_path "${cwd}/notes/a.txt".`,
+          "If the nested folders are what you want, give their full absolute path.",
         ].join("\n"),
       );
       expect(await readdir(cwd)).toEqual([]);
-      // The path that was meant is written.
+      // The nested folders are made when the full path asks for them, and the path that was
+      // meant is written.
+      const [nested] = await executeToolCalls(
+        [ready("Write", "3", { file_path: `${cwd}/${end}/notes/a.txt`, content: "x\n" })],
+        batch(),
+        r.host,
+      );
+      expect(nested?.outcome).toBe("success");
+      expect(await readdir(cwd)).toEqual([end.split("/")[0]]);
       const [again] = await executeToolCalls(
         [ready("Write", "2", { file_path: `${cwd}/notes/a.txt`, content: "x\n" })],
         batch(),
         r.host,
       );
       expect(again?.outcome).toBe("success");
-      expect(await readdir(cwd)).toEqual(["notes"]);
+      expect((await readdir(cwd)).sort()).toEqual([end.split("/")[0] as string, "notes"].sort());
     });
 
     it("goes on to the permission check when the tool has nothing against the call", async () => {

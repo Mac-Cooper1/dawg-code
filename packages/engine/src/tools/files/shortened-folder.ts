@@ -172,8 +172,8 @@ async function readingOnDisk(
  * tool, the parameter and the whole path: of the wordings tried on a 4B model, that is the one it
  * followed (docs/measurements/intel-laptop/wrong-paths.md). The path that was meant is the only
  * path inside a working directory the answer spells out, since a small model copies what it is
- * shown. To say that the folder is wanted: for a relative path, give the absolute path or make
- * the folder first; for an absolute one, make the folder first.
+ * shown. To say that the folder is wanted: for a relative path, give the absolute path (the
+ * answer says so) or make the folder first; for an absolute one, make the folder first.
  */
 export async function newFileRefusal(
   tool: string,
@@ -198,17 +198,23 @@ export async function newFileRefusal(
   // `app/app`), and that folder is new once. It is a slip only when the rest of the path leads
   // into a folder the working directory already has.
   if (relative && slip.count === 1 && !slip.leadsIntoFolder) return null;
-  let why: string;
+  const again = `Call ${tool} again with file_path "${slip.meant}".`;
   if (!relative) {
-    why = `There is no ${slip.firstFolder} here; ${own ? "the" : "a"} working directory is ${slip.workingDirectory}.`;
-  } else if (own) {
-    why = `A relative path already starts in the working directory, ${cwd}, and this one repeats the end of it.`;
-  } else {
-    why = `A relative path starts in ${cwd}, and this one begins with the end of the working directory ${slip.workingDirectory}.`;
+    return [
+      `Nothing was written: wrong path. There is no ${slip.firstFolder} here; ${own ? "the" : "a"} working directory is ${slip.workingDirectory}.`,
+      again,
+    ].join("\n");
   }
+  const why = own
+    ? `A relative path already starts in the working directory, ${cwd}, and this one repeats the end of it.`
+    : `A relative path starts in ${cwd}, and this one begins with the end of the working directory ${slip.workingDirectory}.`;
+  // The last line is for the rare path that was meant as written: without it the answer would
+  // send an obedient model to the other place. The 4B model followed the call just as often
+  // with it (4 of 4).
   return [
     `Nothing was written: wrong path. ${why}`,
-    `Call ${tool} again with file_path "${slip.meant}".`,
+    again,
+    "If the nested folders are what you want, give their full absolute path.",
   ].join("\n");
 }
 

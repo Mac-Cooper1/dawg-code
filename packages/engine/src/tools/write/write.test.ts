@@ -312,6 +312,7 @@ describe("Write's refusal of a path that repeats the working directory", () => {
       [
         `Nothing was written: wrong path. A relative path already starts in the working directory, ${dir}, and this one repeats the end of it.`,
         `Call Write again with file_path "${dir}/notes/pace.py".`,
+        "If the nested folders are what you want, give their full absolute path.",
       ].join("\n"),
     );
     // The path with only its first "/" left off, and the absolute form of the same slip.
