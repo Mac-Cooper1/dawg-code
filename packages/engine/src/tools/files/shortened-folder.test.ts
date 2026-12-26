@@ -546,6 +546,9 @@ describe("a shortened working directory on disk", () => {
       expect(await searchPathHint("Grep", "/lib", both)).toBe(
         ' A working directory is /srv/shared/lib.\nCall Grep again with path "/srv/shared/lib".',
       );
+      expect(await searchPathHint("Grep", "/lib/nowhere", both)).toBe(
+        " A working directory is /srv/shared/lib.",
+      );
       // Without that directory the name means nothing here ("shared" is no folder at the root).
       expect(await searchPathHint("Grep", "shared/lib", folders)).toBe("");
     });

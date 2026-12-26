@@ -292,7 +292,9 @@ export async function searchPathHint(
   }
   // The end of a working directory, and then something that is not in it.
   const named = readings[0];
-  if (named !== undefined) return ` The working directory is ${named.workingDirectory}.`;
+  if (named !== undefined) {
+    return ` ${named.workingDirectory === cwd ? "The" : "A"} working directory is ${named.workingDirectory}.`;
+  }
   const outside = outsideParts(input, folders);
   const first = outside?.[0];
   if (outside === null || first === undefined || (await exists(path.join("/", first)))) return "";
