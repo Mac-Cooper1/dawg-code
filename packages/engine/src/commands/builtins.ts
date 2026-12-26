@@ -22,6 +22,7 @@ import { mcpCommand } from "../mcp/command.ts";
 import { outputStyleCommand } from "../output-styles/command.ts";
 import { pluginCommand } from "../plugins/command.ts";
 import { reloadPluginsCommand } from "../plugins/reload-command.ts";
+import { promptSetLine } from "../prompt/sets.ts";
 import { RuntimeError } from "../runtime/errors.ts";
 import type { SessionRuntime } from "../runtime/session.ts";
 import { loopCommand, tasksCommand } from "../schedule/commands.ts";
@@ -183,6 +184,12 @@ const help: SlashCommand = {
   },
 };
 
+/** What the session started with, when it is not the usual start (../prompt/sets.ts). */
+function promptSetLines(session: SessionRuntime): string[] {
+  const line = promptSetLine(session.promptSet);
+  return line === null ? [] : [line];
+}
+
 const status: SlashCommand = {
   name: "status",
   description: "Show the model, endpoint, mode, directories and session",
@@ -207,6 +214,7 @@ const status: SlashCommand = {
       `Context window: ${n(info.contextWindow)} tokens`,
       `Effort: ${s.effort ?? "model default"}`,
       `Mode: ${s.mode}`,
+      ...promptSetLines(s),
       `Working directory: ${s.cwd}`,
     ];
     if (s.additionalDirectories.length > 0) {
@@ -273,6 +281,7 @@ const context: SlashCommand = {
       ),
       "S system prompt, I instruction files, T tools, C conversation, . free",
     ];
+    lines.push(...promptSetLines(s));
     if (total > window && window > 0) {
       lines.push("The conversation no longer fits: run /compact or /clear.");
     } else if (compactAt !== null) {

@@ -20,3 +20,15 @@ export {
   renderSessionContext,
 } from "./notes.ts";
 export { canonicalizeSchema } from "./schema.ts";
+export {
+  choosePromptSet,
+  getPromptSet,
+  isPromptSetId,
+  leavesOut,
+  PROMPT_SET_IDS,
+  PROMPT_SET_VARIABLE,
+  type PromptSet,
+  type PromptSetId,
+  promptSetLine,
+  toolsInSet,
+} from "./sets.ts";

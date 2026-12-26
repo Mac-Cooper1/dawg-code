@@ -175,7 +175,7 @@ export class SessionSkills {
   }
   /** The static prompt's skills segment, or "" when no skill is listed. */
   get listing(): string {
-    return this.#listing;
+    return this.#hidden ? "" : this.#listing;
   }
   /** Round 9: changes each time `/reload-plugins` gives the session other skills. */
   get version(): number {
@@ -184,6 +184,8 @@ export class SessionSkills {
   #initial: readonly SkillDefinition[];
   #listing: string;
   #version = 0;
+  /** The model is told of no skill (`hideFromModel`). */
+  #hidden = false;
   #definitions: SkillDefinition[];
   #host: SkillHost | null = null;
   #grants: { allow: PermissionRule[]; deny: PermissionRule[] } = { allow: [], deny: [] };
@@ -275,6 +277,14 @@ export class SessionSkills {
     );
   }
 
+  /**
+   * For a session whose prompt set leaves skills out (../prompt/sets.ts): no listing, no Skill tool
+   * and no notes about skills found later. The person's own `/name` commands work as before.
+   */
+  hideFromModel(): void {
+    this.#hidden = true;
+  }
+
   bind(host: SkillHost): void {
     this.#host = host;
   }
@@ -291,7 +301,7 @@ export class SessionSkills {
 
   /** Whether the session offers the `Skill` tool: when the agent may load at least one skill. */
   get offersTool(): boolean {
-    return this.initial.some((skill) => skill.modelInvocable);
+    return !this.#hidden && this.initial.some((skill) => skill.modelInvocable);
   }
 
   /** A skill by name, case-insensitively, with or without its slash. */
@@ -773,7 +783,8 @@ export class SessionSkills {
   /**
    * The skills of the folders between the working directory and a file the agent has just read
    * or changed, not looked at before (documented: nested skills load the first time the agent
-   * works in that folder). They join the session's skills; the listing stays as it was.
+   * works in that folder). They join the session's skills; the listing stays as it was. Returns
+   * those the model is to be told of.
    */
   async forFile(file: string): Promise<SkillDefinition[]> {
     const host = this.#host;
@@ -800,7 +811,7 @@ export class SessionSkills {
       this.#definitions.push(...kept);
       found.push(...kept);
     }
-    return found.filter((skill) => skill.modelInvocable);
+    return this.#hidden ? [] : found.filter((skill) => skill.modelInvocable);
   }
 
   /** The note telling the agent about skills found inside the project. */

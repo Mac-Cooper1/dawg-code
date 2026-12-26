@@ -1,5 +1,6 @@
 /** Opening the session a run works in: new, `--continue` or `--resume`. */
 
+import { choosePromptSet } from "@dawg/engine";
 import {
   type Client,
   type DawgChatChoice,
@@ -26,12 +27,13 @@ export const RECOMMENDED_CONTEXT_WINDOW = 32_768;
  * files, not a fixed list.
  */
 export function contextWindowWarning(
-  snapshot: Pick<SessionSnapshot, "modelInfo" | "contextPrefix">,
+  snapshot: Pick<SessionSnapshot, "modelInfo" | "contextPrefix" | "promptSet">,
 ): string | null {
   const contextWindow = snapshot.modelInfo?.contextWindow ?? 0;
   if (contextWindow <= 0 || contextWindow >= RECOMMENDED_CONTEXT_WINDOW) return null;
   const n = (value: number) => value.toLocaleString("en-US");
-  const load = `Load the model with a context of ${n(RECOMMENDED_CONTEXT_WINDOW)} tokens or more.`;
+  const lean = snapshot.promptSet === "lean" ? "That is with the lean prompt set. " : "";
+  const load = `${lean}Load the model with a context of ${n(RECOMMENDED_CONTEXT_WINDOW)} tokens or more.`;
   const window = `Warning: the model's context window is ${n(contextWindow)} tokens`;
   const prefix = snapshot.contextPrefix;
   if (prefix === undefined) {
@@ -44,6 +46,31 @@ export function contextWindowWarning(
   return total >= contextWindow
     ? `${window}, but every request starts with about ${about} tokens of instructions and tool definitions, more than the window holds. ${load}`
     : `${window}, and every request starts with about ${about} tokens of instructions and tool definitions, which leaves little room to work. ${load}`;
+}
+
+/**
+ * One line on a session that started with fewer instructions and tools than usual
+ * (`SessionSnapshot.promptSet`), and how to have them all; null for the usual start.
+ */
+export function promptSetNotice(snapshot: Pick<SessionSnapshot, "promptSet">): string | null {
+  return snapshot.promptSet === "lean"
+    ? "Prompt set: lean (fewer instructions and tools, for a small model). --prompt-set full starts with all of them."
+    : null;
+}
+
+/**
+ * A warning for a `DAWG_PROMPT_SET` in this process's environment that names no set, or null. The
+ * engine ignores such a value and goes by the model, so without this line a mistyped name would
+ * pass unnoticed. `--prompt-set` settles the set before the environment is looked at, so then
+ * there is nothing to warn about.
+ */
+export function promptSetEnvWarning(
+  env: Readonly<Record<string, string | undefined>>,
+  option: CliOptions["promptSet"],
+): string | null {
+  if (option != null) return null;
+  const { problem } = choosePromptSet({ option: undefined, environments: [env], profile: "full" });
+  return problem === null ? null : `Warning: ${problem}`;
 }
 
 /** A failure the run reports and exits on. */
@@ -166,6 +193,8 @@ export async function openSession(
   }
   const warning = contextWindowWarning(snapshot);
   if (warning !== null) log(warning);
+  const ignored = promptSetEnvWarning(process.env, options.promptSet);
+  if (ignored !== null) log(ignored);
   return snapshot;
 }
 

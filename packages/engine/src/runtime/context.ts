@@ -22,6 +22,7 @@ import type { BackgroundGates } from "../model/gate.ts";
 import type { SlotPool, SlotScheduler } from "../model/slots.ts";
 import type { PluginManager } from "../plugins/manager.ts";
 import type { PreviewRouter } from "../preview/router.ts";
+import type { PromptSetId } from "../prompt/sets.ts";
 import type { PullRequestOptions } from "../pull-request/tracker.ts";
 import type { SandboxHost } from "../sandbox/runtime.ts";
 import type { DurableSchedules } from "../schedule/durable.ts";
@@ -48,6 +49,8 @@ export interface EngineContext {
   limits: RuntimeLimits;
   capabilities: ClientCapabilities;
   settingsFlags: SettingsFlags | undefined;
+  /** What every main coding session starts with, when the engine's options say (../prompt/sets.ts). */
+  promptSet?: PromptSetId;
   /** Added (round 7 follow-up): the embedding program's hook callbacks (../hooks/callback.ts). */
   callbackHooks?: readonly CallbackHook[];
   /** Added (round 8): the only skills main sessions have (`@dawg/sdk`'s `skills`). */

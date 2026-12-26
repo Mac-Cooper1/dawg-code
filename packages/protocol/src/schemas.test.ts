@@ -26,6 +26,16 @@ describe("methods", () => {
     expect(definition.result.safeParse(sample.badResult).success).toBe(false);
   });
 
+  test("a snapshot's prompt set may be left out, or one this version does not know", () => {
+    const { result } = methodSamples["session.create"];
+    const schema = methods["session.create"].result;
+    const { promptSet, ...without } = result;
+    expect(promptSet).toBe("full");
+    expect(schema.parse(without)).not.toHaveProperty("promptSet");
+    expect(schema.parse({ ...result, promptSet: "roomy" }).promptSet).toBe("roomy");
+    expect(schema.safeParse({ ...result, promptSet: "" }).success).toBe(false);
+  });
+
   test("unknown fields are stripped, not rejected", () => {
     const parsed = methods["session.prompt"].params.parse({
       sessionId: "s1",

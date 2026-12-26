@@ -67,7 +67,7 @@ import {
   workflowLines,
 } from "./render.ts";
 import { editorCommand, openInEditor, rewindInteractively } from "./rewind.ts";
-import { openChat, openSession, runErrorFrom, type Talk } from "./session.ts";
+import { openChat, openSession, promptSetNotice, runErrorFrom, type Talk } from "./session.ts";
 import { type Running, start } from "./start.ts";
 import { redrawStatusRows, statusLineRows } from "./status-line.ts";
 import { approveProjectCode, askProjectCode, dawgOf, hookLine, skippedLine } from "./trust.ts";
@@ -395,6 +395,8 @@ export async function runInteractive(
         `dawg ${cliVersion()}: ${current.modelInfo?.id ?? "model"} in ${current.session.cwd}, ` +
           `session ${current.session.id}, ${current.session.mode} mode${asAgent(current)}.`,
     );
+    const lean = promptSetNotice(current);
+    if (lean !== null) err(lean);
     err("Type /help for commands, /exit to quit. Ctrl+C interrupts a turn.");
     schedules = current.schedules;
     const restored = schedules?.tasks.length ?? 0;
