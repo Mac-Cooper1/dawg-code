@@ -4,6 +4,7 @@
  * Everything that enters the model's view is appended to the transcript as it happens, so a
  * crash loses nothing that was complete. The static prefix is built once per session and again
  * only after compaction; later facts are appended as notes at safe points (see `#flushNotes`).
+ * A new session has its prefix read by the model while the person still types (`readStartEarly`).
  * The runtime is the turn loop's host and implements the `SessionServices` the interactive tools
  * use. See README.md in this folder for the public API.
  */
@@ -152,7 +153,13 @@ import {
 import type { Emit, LoopResult } from "../loop/types.ts";
 import { pluginCode } from "../lsp/plugin-code.ts";
 import { SessionLanguageServers } from "../lsp/session-servers.ts";
-import { MCP_STATE_KEY, type McpDecision, mcpToolName, SessionMcp } from "../mcp/index.ts";
+import {
+  MCP_STATE_KEY,
+  type McpDecision,
+  type McpDecisionInput,
+  mcpToolName,
+  SessionMcp,
+} from "../mcp/index.ts";
 import {
   autoMemoryEnabled,
   loadMemoryIndex,
@@ -168,6 +175,7 @@ import {
   withTurnPriority,
 } from "../model/background.ts";
 import { limitWithoutWaits, type TimeLimit } from "../model/deadline.ts";
+import { EarlyRead, earlyStartEnabled } from "../model/early.ts";
 import { scheduledClient } from "../model/slots.ts";
 import { savedStartClient } from "../model/starts.ts";
 import {
@@ -702,9 +710,19 @@ export class SessionRuntime {
   /** The running request's place in line for the model (1 = next); null when not waiting. */
   #queuePosition: number | null = null;
   #statusQueuePosition: number | null = null;
-  /** The running request's start is being read for the first time (../model/starts.ts). */
+  /**
+   * The start of the running request, or of a new session's first one to come, is being read for
+   * the first time (../model/starts.ts, ../model/early.ts).
+   */
   #readingStart = false;
   #statusReadingStart = false;
+  #statusMessage: string | null = null;
+  /** Its start being prepared before its first turn (../model/early.ts); null when it is not. */
+  #early: EarlyRead | null = null;
+  /** Resolves when that, and every one before it, is over and holds no slot. */
+  #earlyOver: Promise<unknown> = Promise.resolve();
+  /** A session made new, until its first turn: its start may be read early. */
+  #beforeFirstTurn = false;
   #busy: Busy | null = null;
   #pending = new Map<string, PendingEntry>();
   /** A turn brought back waiting on the person, until it is over. */
@@ -1644,6 +1662,11 @@ export class SessionRuntime {
     return this.#status;
   }
 
+  /** The short line that goes with the status, as `session.status` last gave it. */
+  get statusMessage(): string | null {
+    return this.#statusMessage;
+  }
+
   /** True while a turn or a compaction runs (including while it waits on the person). */
   get busy(): boolean {
     return this.#busy !== null;
@@ -1974,6 +1997,7 @@ export class SessionRuntime {
     });
     const busy: Busy = { kind: "turn", turnId: null, controller, done, promptSeq: null };
     this.#busy = busy;
+    this.#early?.turnStarted();
     const startedAt = this.#ctx.clock();
     let turnId: string;
     try {
@@ -2048,10 +2072,12 @@ export class SessionRuntime {
     } catch (error) {
       this.#busy = null;
       release();
+      this.#early?.turnEnded();
       this.#refreshStatus();
       throw error;
     }
     busy.turnId = turnId;
+    this.#beforeFirstTurn = false;
     // Phase 6, milestone 14 (review): a dawg's turn that a report woke is its own work, not the
     // person's: background work on the model, in the chain its work was handed over in.
     if (options.wake === true && this.#dawg !== null && this.priority === "foreground") {
@@ -2210,6 +2236,7 @@ export class SessionRuntime {
     };
     this.#lastTurnFailed = result.stopReason === "error";
     this.#busy = null;
+    this.#early?.turnEnded();
     this.#refreshStatus();
     // Round 6: a self-paced loop that scheduled nothing ends; what is due may fire (../schedule).
     this.#schedules?.turnEnded();
@@ -2281,6 +2308,8 @@ export class SessionRuntime {
         );
       }
     }
+    // Before the other model is asked for: it may take this one's place on the server.
+    if (change !== null) await this.#stopEarly();
     const connection = await this.#ctx.models.connect(model);
     this.#useConnection(connection);
     this.#connection = connection;
@@ -2301,7 +2330,10 @@ export class SessionRuntime {
     // The window, and with it the compaction limit, may differ.
     this.#emitUsage();
     void this.#saveSidecar();
-    if (change !== null) this.#postModelSwitch(change);
+    if (change !== null) {
+      this.#postModelSwitch(change);
+      this.#readEarly();
+    }
     return { model, modelInfo: this.modelInfo(), effort: this.#effort };
   }
 
@@ -2363,6 +2395,8 @@ export class SessionRuntime {
     void this.#writer.setState({ effort }).catch(() => {});
     this.#emitUpdated(["effort"]);
     void this.#saveSidecar();
+    // Templates may write it into the start.
+    this.#readEarly();
     return effort;
   }
 
@@ -3339,18 +3373,33 @@ export class SessionRuntime {
   async #settleMcp(): Promise<void> {
     if (this.#mcpSettled) return;
     this.#mcpSettled = true;
+    const settled = await this.#withMcp((input) => this.#mcp.decide(input));
+    if (settled === null) return;
+    this.#tools = settled.tools;
+    this.#toolMap = settled.toolMap;
+    this.#mcpSegment = settled.segment;
+    this.#prefix = settled.prefix;
+  }
+
+  /** The tools and the prefix with what `ask` says of the MCP servers; null when it adds nothing. */
+  async #withMcp(ask: (input: McpDecisionInput) => Promise<McpDecision>): Promise<{
+    tools: readonly AnyTool[];
+    toolMap: ReadonlyMap<string, AnyTool>;
+    segment: string;
+    prefix: PromptPrefix;
+  } | null> {
     const ctx = this.#ctx;
     const empty = ctx.estimator.estimate({ messages: [], tools: [] });
     let decision: McpDecision;
     try {
-      decision = await this.#mcp.decide({
+      decision = await ask({
         contextWindow: this.#contextWindow(),
         estimate: (tools) =>
           ctx.estimator.estimate({ messages: [], tools: tools.map(toToolSchema) }) - empty,
         env: { ...process.env, ...this.#settings.env },
       });
     } catch {
-      return; // A failure here leaves the session without MCP tools, not without a turn.
+      return null; // A failure here leaves the session without MCP tools, not without a turn.
     }
     // A subagent's servers were filtered already; the tools that come with them stay unless
     // its file takes them away (../agents/mcp.ts).
@@ -3360,19 +3409,77 @@ export class SessionRuntime {
         !this.#toolMap.has(t.name) &&
         (access === null || t.name.startsWith("mcp__") || access.keeps(t.name)),
     );
-    if (added.length === 0 && decision.segment === "") return;
-    this.#tools = [...this.#tools, ...added];
-    this.#toolMap = new Map([...this.#toolMap, ...added.map((t) => [t.name, t] as const)]);
-    this.#mcpSegment = decision.segment;
-    this.#prefix = ctx.assembler.prefix({
-      tools: this.#tools,
-      instructions: this.#instructionsText,
-      skills: this.#skills.listing,
-      mcp: this.#mcpSegment,
-      memory: this.#memoryPrompt,
-      ...this.#agentPrefix(),
-      ...this.#stylePrefix(),
+    if (added.length === 0 && decision.segment === "") return null;
+    const tools = [...this.#tools, ...added];
+    return {
+      tools,
+      toolMap: new Map([...this.#toolMap, ...added.map((t) => [t.name, t] as const)]),
+      segment: decision.segment,
+      prefix: ctx.assembler.prefix({
+        tools,
+        instructions: this.#instructionsText,
+        skills: this.#skills.listing,
+        mcp: decision.segment,
+        memory: this.#memoryPrompt,
+        ...this.#agentPrefix(),
+        ...this.#stylePrefix(),
+      }),
+    };
+  }
+
+  /**
+   * For a session made new, once it is open: has its start read before its first turn, on a server
+   * that keeps starts (../model/early.ts). Only a main coding session a person types in: a
+   * subagent, a dawg's session and one that works in the background are sent work at once.
+   */
+  readStartEarly(): void {
+    if (this.#role !== null || this.#dawg !== null || this.priority === "background") return;
+    this.#beforeFirstTurn = true;
+    this.#readEarly();
+  }
+
+  /** Reads a new session's start as it is now, in place of a read of what it was before. */
+  #readEarly(): void {
+    if (!this.#beforeFirstTurn || this.#busy !== null || this.#closed || this.#closing !== null) {
+      return;
+    }
+    const connection = this.#connection;
+    const { starts, pool } = connection;
+    if (starts === undefined || pool === undefined) return;
+    if (!earlyStartEnabled([process.env, this.#settings.env])) return;
+    const before = this.#stopEarly();
+    const early = new EarlyRead({
+      client: timedClient(connection.client, this.#work),
+      starts,
+      scheduler: this.#ctx.slots(pool),
+      gate: this.#ctx.gates.of(connection),
+      owner: this.id,
+      request: async () => {
+        await before;
+        return this.#firstRequest();
+      },
+      onReading: (now) => this.#readsStart(now),
     });
+    this.#early = early;
+    this.#earlyOver = Promise.all([before, early.ended]).then(() => {
+      if (this.#early === early) this.#early = null;
+    });
+  }
+
+  /** Stops an early read. Resolves when its slot is free. */
+  #stopEarly(): Promise<unknown> {
+    void this.#early?.stop();
+    return this.#earlyOver;
+  }
+
+  /**
+   * The first turn's request as far as its start goes. The MCP tools are not decided by this: a
+   * server that comes before the first turn is still in its list, and the start is another then.
+   */
+  async #firstRequest(): Promise<ModelRequest> {
+    const met = this.#mcpSettled ? null : await this.#withMcp((input) => this.#mcp.foresee(input));
+    const { system, tools } = met?.prefix ?? this.#prefix;
+    return { ...this.#requestModel().options, messages: [system], tools };
   }
 
   /**
@@ -3513,6 +3620,7 @@ export class SessionRuntime {
         this.#busy.controller.abort();
         await this.waitForIdle();
       }
+      await this.#stopEarly();
       // SessionEnd hooks, within their documented budget; then background hooks are stopped.
       this.#clearIdleTimer();
       if (this.#hooks.has("SessionEnd")) await this.#hooks.sessionEnd(reason).catch(() => {});
@@ -3794,6 +3902,8 @@ export class SessionRuntime {
    * Phase 6, milestone 10: both follow the gate of the server they go to (../model/gate.ts). A
    * foreground session's requests only tell it they are there; a background one's wait for it and
    * are stopped by it. Side requests are then sent again here, so whoever asked never knows.
+   *
+   * A new session's first request goes on where the early read of its start is, on its slot.
    */
   #useConnection(connection: ModelConnection): void {
     const pool = connection.pool;
@@ -3817,6 +3927,7 @@ export class SessionRuntime {
             // A fork's first request goes to its parent's slot, where its start is cached.
             ...(this.#role?.preferSlotOf ? { prefer: this.#role.preferSlotOf } : {}),
             gate: gates.of(connection),
+            held: (request) => this.#early?.join(request),
           });
     // Phase 6, milestone 14 (review): a turn may be background work in a foreground session.
     this.#client = withTurnPriority(
@@ -4031,7 +4142,13 @@ export class SessionRuntime {
               : "Working";
     } else {
       status = this.#lastTurnFailed ? "error" : "idle";
-      message = this.#lastTurnFailed ? (this.#lastOutcome?.error?.message ?? null) : null;
+      // Read before the first turn: the person can write meanwhile, and nothing waits for it.
+      readingStart = this.#readingStart && !this.#lastTurnFailed;
+      message = this.#lastTurnFailed
+        ? (this.#lastOutcome?.error?.message ?? null)
+        : readingStart
+          ? "Reading its instructions, so the first reply comes sooner."
+          : null;
     }
     const key = `${status}/${waitingOn ?? ""}/${queuePosition ?? ""}`;
     const last = `${this.#status}/${this.#waitingOn ?? ""}/${this.#statusQueuePosition ?? ""}`;
@@ -4040,6 +4157,7 @@ export class SessionRuntime {
     this.#waitingOn = waitingOn;
     this.#statusQueuePosition = queuePosition;
     this.#statusReadingStart = readingStart;
+    this.#statusMessage = message;
     this.#emit("session.status", { status, waitingOn, message, queuePosition });
   }
 

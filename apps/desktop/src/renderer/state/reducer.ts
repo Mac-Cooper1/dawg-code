@@ -291,6 +291,8 @@ function applyEvent(draft: Draft, event: EngineEvent, live: boolean): void {
   switch (event.event) {
     case "session.status": {
       const p = event.payload;
+      // An idle session that only says what the engine does meanwhile does not move up the list.
+      const quiet = session.status === "idle" && p.status === "idle";
       session.status = p.status;
       session.waitingOn = p.waitingOn;
       session.statusMessage = p.message;
@@ -299,7 +301,9 @@ function applyEvent(draft: Draft, event: EngineEvent, live: boolean): void {
         ...session.summary,
         status: p.status,
         queuePosition: p.queuePosition,
-        lastActivityAt: Math.max(session.summary.lastActivityAt, p.time),
+        lastActivityAt: quiet
+          ? session.summary.lastActivityAt
+          : Math.max(session.summary.lastActivityAt, p.time),
       };
       return;
     }

@@ -77,7 +77,9 @@ export function followUps(
       // The engine restarted from scratch and the transcript is being rebuilt.
       seenSeq = { ...seenSeq, [id]: session.summary.lastSeq };
     }
-    if (visible.includes(id) && (seenSeq[id] ?? 0) < session.highWaterSeq) {
+    // A session that had no turn yet has nothing to read: its start being read early is no news.
+    const unused = session.loaded && session.lastTurn === null && session.activeTurnId === null;
+    if ((visible.includes(id) || unused) && (seenSeq[id] ?? 0) < session.highWaterSeq) {
       seenSeq = { ...seenSeq, [id]: session.highWaterSeq };
     }
     if (session.activeTurnId !== null && session.activeTurnId !== before?.activeTurnId) {

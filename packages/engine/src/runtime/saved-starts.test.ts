@@ -1,10 +1,11 @@
 /**
  * Saved starts in a session (../model/starts.ts): which requests are prepared, on which slot, and
  * what the person is told. The rule for when a start is read, saved or restored is the store's
- * (@dawg/models), which these tests stand in for.
+ * (@dawg/models), which these tests stand in for. A new session's start is read before its first
+ * turn (./early-start.test.ts); here that is off, so each turn finds its start as after a resume.
  */
 import { stalled, text, toolCall } from "@dawg/mock-model";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ModelClient } from "../contracts/model.ts";
 import { createModelClient } from "../model/index.ts";
 import type { SavedStarts, StartRequest } from "../model/starts.ts";
@@ -14,7 +15,11 @@ import type { LoggedEvent } from "./event-log.ts";
 import type { ModelConnection } from "./types.ts";
 
 let h: Harness | null = null;
+beforeEach(() => {
+  vi.stubEnv("DAWG_EARLY_START", "0");
+});
 afterEach(async () => {
+  vi.unstubAllEnvs();
   expect(h?.problems ?? []).toEqual([]);
   expect(h?.mock.unanswered ?? []).toEqual([]);
   await h?.close();

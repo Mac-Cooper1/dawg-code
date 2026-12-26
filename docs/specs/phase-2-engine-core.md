@@ -154,6 +154,17 @@ Rules:
 - **The server's idle unload** (`--sleep-idle-seconds`) empties the slots without a new launch, so after 30 quiet seconds on a slot the store asks `/props` whether the server sleeps, and `/slots` whether a request on another slot woke it, and then restores the start.
 - A saved start holds the text of the person's instruction files and memory index, since they are part of the system message.
 
+**Early reads** (built 2026-12-25; engine `model/early.ts`). The first message of a new session need not wait for all of this: its start is put on a slot as soon as the session is open, while the person types. The rule is the one above, so it is restored, or read alone and saved, or nothing is done.
+
+- **When.** For a session made new (`session.create`, `/clear`) that a person codes in, on a connection with saved starts and a pool of slots. Never on resume, and never for a fork, a subagent, a dawg's session or a background session. A change of model or effort before the first turn stops the read and starts one for the new choice.
+- **The same start.** It is made of the first request's own parts: the system message, the tools with those of the MCP servers, and the request settings. The MCP tools are still decided at the first turn. If the start is another one by then (a server was approved, for example), the turn ends the early read and reads its own.
+- **A slot, as a request holds one.** It waits in line for a slot, the gate counts it as foreground work, and its time is model time. It sends no conversation request and writes nothing to the history.
+- **It gives way.** When a request of another session has to wait for a slot, the read stops at once, nothing is saved, and it is not tried again. The first turn then reads the start as it did before. Two early reads do not stop each other: they take turns.
+- **The session's own first turn joins it.** From the moment that turn starts, the read gives way to nobody. The turn's first request waits for the read, shows how far it is, and goes on with the same slot. Stopping the turn does not stop the read, which then gives way again.
+- **The status.** While it reads and no turn runs the session is `idle`, with the message "Reading its instructions, so the first reply comes sooner." The sidebar and the terminal's prompt show that line, and nothing treats it as work.
+- **It ends** when the session is closed or deleted, or the engine stops. What goes wrong is logged with the saved starts, and is never an error of the session.
+- `DAWG_EARLY_START=0`, in the environment or the settings' `env`, turns early reads off, for diagnosis.
+
 All prompt text is written for this project. Each instruction must earn its place on the eval suite.
 
 #### Prompt sets (added later, 0.1.1)

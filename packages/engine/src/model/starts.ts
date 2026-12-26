@@ -6,7 +6,8 @@
  * restored), and this client gives it the chance before each request goes out.
  *
  * It sits below what picks the slot and above what sends: a start is read on the slot its request
- * is about to use, counts as model time, and is stopped by whatever stops the request.
+ * is about to use, counts as model time, and is stopped by whatever stops the request. A new
+ * session's start may be read before there is a request at all: ./early.ts.
  */
 import {
   type ModelClient,
@@ -92,17 +93,15 @@ async function* streamPrepared(
   let wake = () => {};
   let over = false;
   let unavailable: ModelError | null = null;
-  const prepared = starts
-    .prepare({
-      ...on,
-      signal: stop.signal,
-      read: () =>
-        readAlone(client, { ...request, signal: stop.signal }, (event) => {
-          progress.push(event);
-          wake();
-        }),
-      onState: (state) => options.onReading?.(state === "reading"),
-    })
+  const prepared = prepareStart(client, starts, request, {
+    ...on,
+    signal: stop.signal,
+    onReading: (reading) => options.onReading?.(reading),
+    onProgress: (event) => {
+      progress.push(event);
+      wake();
+    },
+  })
     .catch((error: unknown) => {
       // Anything else is no reason not to send the request.
       if (error instanceof ModelError && error.kind === "unavailable") unavailable = error;
@@ -132,11 +131,37 @@ async function* streamPrepared(
   yield* client.stream(request);
 }
 
+/** Gives the server's starts the chance to put the start of `request` on a slot. */
+export function prepareStart(
+  client: ModelClient,
+  starts: SavedStarts,
+  request: ModelRequest,
+  on: {
+    slot: number;
+    start: string | null;
+    signal: AbortSignal;
+    onReading(reading: boolean): void;
+    /** How far the read is. */
+    onProgress(event: ModelStreamEvent): void;
+  },
+): ReturnType<SavedStarts["prepare"]> {
+  const { slot, start, signal } = on;
+  return starts.prepare({
+    slot,
+    start,
+    signal,
+    read: () => readAlone(client, { ...request, slot, signal }, on.onProgress),
+    onState: (state) => on.onReading(state === "reading"),
+  });
+}
+
 /**
  * Works out each request's start. A session's requests share the objects their system message
  * and tools are in, so the text is made once and only compared after that.
  */
-function startReader(client: ModelClient): (request: ModelRequest, slot: number) => string | null {
+export function startReader(
+  client: ModelClient,
+): (request: ModelRequest, slot: number) => string | null {
   let made: { system: string; tools: readonly ToolSchema[]; text: string } | null = null;
   const textOf = (system: string, tools: readonly ToolSchema[]): string => {
     if (made === null || made.system !== system || made.tools !== tools) {

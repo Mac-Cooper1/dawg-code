@@ -21,6 +21,8 @@
  *   slot never used comes first), whose cache is the least likely to be wanted.
  * - A waiting request is told its place in line (1 = next) each time it moves, and stops waiting
  *   at once when its signal aborts.
+ * - Work nobody waits for yet (a start read before its session's first turn, ./early.ts) may hold
+ *   a slot and give way: it is told when another owner's request has to wait for one.
  */
 import {
   type ModelClient,
@@ -67,6 +69,12 @@ export interface SlotRequest {
    * foreground one. The slot is still the holder's to give back, once its stream has ended.
    */
   stop?: () => void;
+  /**
+   * For work that others go before: called each time another owner's request starts to wait for a
+   * slot while this one holds one. The slot is still the holder's to give back. Those that give
+   * way do not make each other do so: they take turns.
+   */
+  giveWay?: () => void;
 }
 
 export interface SlotLease {
@@ -99,6 +107,8 @@ export class SlotScheduler {
   readonly #lastSlot = new Map<string, number>();
   /** When each slot was last handed out, as a counter. */
   readonly #lastUse = new Map<number, number>();
+  /** The requests that hold a slot and give way, by slot. */
+  readonly #givingWay = new Map<number, SlotRequest>();
   #tick = 0;
   /** Stops waiting for the gate, while the first in line waits for it and not for a slot. */
   #leaveGate: (() => void) | null = null;
@@ -117,6 +127,11 @@ export class SlotScheduler {
   /** Slots handed out and not given back yet. */
   get inUse(): number {
     return this.slots.length - this.#free.size;
+  }
+
+  /** Whether a request that goes before those that give way waits for a slot now. */
+  get wanted(): boolean {
+    return this.#queue.some((waiter) => this.#wantsSlot(waiter.request));
   }
 
   /** Resolves with a slot as soon as one is free and every request before it has one. */
@@ -160,6 +175,11 @@ export class SlotScheduler {
       // A background request may be first in line with a slot free: it waits for the gate, or
       // goes at once when the gate has opened since the last look (the behaviour changed).
       if (isBackground(request)) this.#dispatch();
+      if (this.#queue.includes(waiter) && this.#wantsSlot(request)) {
+        for (const holder of [...this.#givingWay.values()]) {
+          if (holder.owner !== request.owner) holder.giveWay?.();
+        }
+      }
     });
   }
 
@@ -173,6 +193,7 @@ export class SlotScheduler {
     this.#tick += 1;
     this.#lastSlot.set(request.owner, slot);
     this.#lastUse.set(slot, this.#tick);
+    if (request.giveWay !== undefined) this.#givingWay.set(slot, request);
     const { gate, stop } = request;
     const left =
       isBackground(request) && gate !== undefined && stop !== undefined ? gate.sent(stop) : ended;
@@ -182,6 +203,7 @@ export class SlotScheduler {
       release: () => {
         if (released) return;
         released = true;
+        this.#givingWay.delete(slot);
         this.#free.add(slot);
         left?.();
         this.#dispatch();
@@ -205,6 +227,11 @@ export class SlotScheduler {
   /** Whether a request may have a free slot now: a background one when its gate says so. */
   #admits(request: SlotRequest): boolean {
     return !isBackground(request) || request.gate === undefined || request.gate.open;
+  }
+
+  /** Whether a request in line waits for a slot alone, and goes before those that give way. */
+  #wantsSlot(request: SlotRequest): boolean {
+    return request.giveWay === undefined && this.#admits(request);
   }
 
   /** Waits for the gate while only it keeps the first in line from a free slot. */
@@ -270,6 +297,12 @@ export interface ScheduledClientOptions {
   prefer?: string;
   /** Phase 6, milestone 10: see `SlotRequest.gate`. With it, background replies can be stopped. */
   gate?: BackgroundGate;
+  /**
+   * A slot the owner holds already for what this request begins with, asked for before one is
+   * taken: resolves with it once it is ready (events on the way go to the reader), or with null.
+   * It is given back when the request's stream ends, as one from the scheduler is.
+   */
+  held?: (request: ModelRequest) => AsyncGenerator<ModelStreamEvent, SlotLease | null> | undefined;
 }
 
 /**
@@ -298,10 +331,30 @@ async function* streamOnSlot(
   options: ScheduledClientOptions,
   request: ModelRequest,
 ): AsyncGenerator<ModelStreamEvent> {
-  let queued = false;
   const { priority } = request;
   const { gate } = options;
   const reply = priority === "background" && gate !== undefined ? new BackgroundReply() : null;
+  const ready = options.held?.(request);
+  const lease =
+    (ready === undefined ? null : yield* ready) ??
+    (await waitForSlot(scheduler, options, request, reply));
+  try {
+    const onSlot = { ...request, slot: lease.slot };
+    yield* reply === null ? client.stream(onSlot) : reply.stream(client, onSlot);
+  } finally {
+    lease.release();
+  }
+}
+
+async function waitForSlot(
+  scheduler: SlotScheduler,
+  options: ScheduledClientOptions,
+  request: ModelRequest,
+  reply: BackgroundReply | null,
+): Promise<SlotLease> {
+  let queued = false;
+  const { priority } = request;
+  const { gate } = options;
   const wait = scheduler.acquire({
     owner: options.owner,
     ...(options.prefer === undefined ? {} : { prefer: options.prefer }),
@@ -315,17 +368,10 @@ async function* streamOnSlot(
     },
   });
   const waited = request.waits?.waiting();
-  let lease: SlotLease;
   try {
-    lease = await wait;
+    return await wait;
   } finally {
     waited?.();
     if (queued) options.onQueue?.(null);
-  }
-  try {
-    const onSlot = { ...request, slot: lease.slot };
-    yield* reply === null ? client.stream(onSlot) : reply.stream(client, onSlot);
-  } finally {
-    lease.release();
   }
 }

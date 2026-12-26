@@ -554,7 +554,7 @@ export class Engine {
       // Written as a note, never as a prompt: it must not start a turn.
       initialMessages: [{ ...contextMessage, kind: "note" }],
     });
-    return this.#start(writer, cwd, {
+    const runtime = await this.#start(writer, cwd, {
       ...(options.mcpServers === undefined ? {} : { mcpServers: options.mcpServers }),
       ...(options.strictMcpConfig === true ? { strictMcpConfig: true } : {}),
       ...(sessionAgents === undefined ? {} : { sessionAgents }),
@@ -580,6 +580,9 @@ export class Engine {
         ...(main.agent === null ? {} : { agent: main.agent.name }),
       },
     });
+    // The person types meanwhile: the model may as well read what every reply begins with.
+    runtime.readStartEarly();
+    return runtime;
   }
 
   /**

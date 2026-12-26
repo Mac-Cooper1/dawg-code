@@ -349,6 +349,30 @@ describe("selectSidebar", () => {
     expect(rows(appState(listed)).stored?.subtitle).toBe("Queued: 3rd in line for the model");
   });
 
+  it("shows what an idle session's engine does meanwhile, without calling it work or moving it up", () => {
+    const reading = "Reading its instructions, so the first reply comes sooner.";
+    let slice = open(emptyEngineSlice(), "fresh", { lastActivityAt: NOW - 60_000 });
+    const stream = createStream("fresh", { time: NOW - 1_000 });
+    stream.emit("session.status", { status: "idle", waitingOn: null, message: reading });
+    slice = applyLive(slice, stream.events);
+    const before = rows(appState(slice)).fresh;
+    expect(before).toMatchObject({ mark: "idle", subtitle: reading });
+    expect(slice.sessions.fresh?.summary.lastActivityAt).toBe(NOW - 60_000);
+    const modelStatus = {
+      state: "ready" as const,
+      modelId: null,
+      label: null,
+      message: null,
+      memoryBytes: null,
+    };
+    expect(selectModelFooter(appState(slice, { modelStatus })).detail).toBe("Ready");
+    const over = createStream("fresh", { seq: stream.seq, time: NOW });
+    over.emit("session.status", { status: "idle", waitingOn: null, message: null });
+    slice = applyLive(slice, over.events);
+    expect(rows(appState(slice)).fresh).toMatchObject({ mark: "idle", subtitle: null });
+    expect(slice.sessions.fresh?.summary.lastActivityAt).toBe(NOW - 60_000);
+  });
+
   it("describes a working session by its status line when no call runs", () => {
     let slice = open(emptyEngineSlice(), "w");
     const stream = createStream("w");
