@@ -30,10 +30,13 @@ export { type ScanOptions, type ScanResult, scanTextFile } from "./scan.ts";
 export {
   newFileRefusal,
   newFolderNote,
+  repeatedFolderToBe,
   type ShortenedFolder,
+  type ShortenedFolderOnDisk,
   searchPathHint,
   shortenedFolder,
   shortenedFolderSlip,
+  shortenedFolders,
 } from "./shortened-folder.ts";
 export {
   describeRanges,

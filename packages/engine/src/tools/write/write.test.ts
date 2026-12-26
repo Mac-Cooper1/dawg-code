@@ -304,6 +304,8 @@ describe("Write's refusal of a path that repeats the working directory", () => {
     expect(await refuse(ctx, "")).toBeNull();
     // One repeated name with nothing to say it is a slip: a folder named after its project.
     expect(await refuse(ctx, `${path.basename(dir)}/__init__.py`)).toBeNull();
+    // A path that is only the working directory's end names no file.
+    expect(await refuse(ctx, end(dir))).toContain("and nothing more");
     // A nested folder that exists is a place like any other, and so is a file in it.
     await mkdir(path.join(dir, end(dir)), { recursive: true });
     expect(await refuse(ctx, `${end(dir)}/new.txt`)).toBeNull();
@@ -323,6 +325,23 @@ describe("Write's refusal of a path that repeats the working directory", () => {
         `Note: <dir>/${end(dir)} is a new folder, and it repeats the end of the working directory's own path. If you meant <dir>/kept.txt, write the file there and delete this one.`,
       ].join("\n"),
     );
+  });
+
+  it("writes into a folder the project has, though the next one repeats the working directory", async () => {
+    // src/app/page.tsx in a project at …/src/app that has a src/ folder: an ordinary path.
+    const { dir, ctx } = await setup();
+    const first = end(dir).split("/")[0] as string;
+    await mkdir(path.join(dir, first));
+    expect(await refuse(ctx, `${end(dir)}/page.tsx`)).toBeNull();
+    const out = await writeTool.execute({ file_path: `${end(dir)}/page.tsx`, content: "x\n" }, ctx);
+    expect(text(out, dir)).toBe(
+      [
+        `Created <dir>/${end(dir)}/page.tsx (1 line).`,
+        `Note: <dir>/${end(dir)} is a new folder, and it repeats the end of the working directory's own path. If you meant <dir>/page.tsx, write the file there and delete this one.`,
+      ].join("\n"),
+    );
+    const next = await writeTool.execute({ file_path: `${end(dir)}/layout.tsx`, content: "" }, ctx);
+    expect(text(next, dir)).toBe(`Created <dir>/${end(dir)}/layout.tsx (0 lines).`);
   });
 
   it("creates a file in a new folder named as the working directory, and says so once", async () => {

@@ -1,3 +1,5 @@
+import { readdir } from "node:fs/promises";
+import path from "node:path";
 import type { PermissionResponse } from "@dawg/protocol";
 import { afterEach, describe, expect, it } from "vitest";
 import type {
@@ -9,6 +11,7 @@ import type {
 } from "../contracts/index.ts";
 import { createTestToolContext, type TestToolContext } from "../testing/context.ts";
 import type { PreparedCall } from "../toolcall/index.ts";
+import { writeTool } from "../tools/write/write.ts";
 import { type ExecutorHost, executeToolCalls } from "./executor.ts";
 
 function tool(
@@ -267,25 +270,22 @@ describe("the tool executor", () => {
 
     it("fails the call with the tool's words, and asks nobody", async () => {
       const seen = { refuse: [] as unknown[], ran: [] as unknown[] };
-      let decided = 0;
       let asked = 0;
       const r = await makeHost([picky(seen)], {
-        decide: () => {
-          decided++;
-          return asks;
-        },
+        decide: () => asks,
         answer: async () => {
           asked++;
           return { behavior: "allow", scope: "once" };
         },
       });
-      const failures: { error: string; isInterrupt: boolean; durationMs: number | null }[] = [];
-      r.host.postToolUseFailure = async (call) => {
-        failures.push({
-          error: call.error,
-          isInterrupt: call.isInterrupt,
-          durationMs: call.durationMs,
-        });
+      // Hooks that would be asked to allow it, and the one for calls that ran and failed.
+      let hooks = 0;
+      r.host.permissionRequest = async () => {
+        hooks++;
+        return { behavior: null, message: null, updatedInput: null };
+      };
+      r.host.postToolUseFailure = async () => {
+        hooks++;
       };
       const [result] = await executeToolCalls(
         [ready("Picky", "1", { bad: true })],
@@ -297,14 +297,73 @@ describe("the tool executor", () => {
         { type: "text", text: "Error: Nothing was written. Did you mean b.txt?" },
       ]);
       expect(seen.ran).toEqual([]);
-      expect([decided, asked]).toEqual([0, 0]);
-      expect(failures).toEqual([
-        { error: "Nothing was written. Did you mean b.txt?", isInterrupt: false, durationMs: null },
-      ]);
+      expect([asked, hooks]).toEqual([0, 0]);
       // The tool never ran.
       expect(result?.durationMs).toBeNull();
-      const finished = r.events.find((e) => e.event === "tool.finished");
-      expect(finished?.payload).toMatchObject({ toolCallId: "1", outcome: "error" });
+      const finished = r.events.filter((e) => e.event === "tool.finished");
+      expect(finished.map((e) => e.payload)).toMatchObject([{ toolCallId: "1", outcome: "error" }]);
+    });
+
+    it("leaves a call the rules deny denied, without asking the tool", async () => {
+      const seen = { refuse: [] as unknown[], ran: [] as unknown[] };
+      const r = await makeHost([picky(seen)], {
+        decide: () => ({
+          behavior: "deny",
+          message: "Denied: plan mode is read-only.",
+          reason: { type: "mode", mode: "plan" },
+        }),
+      });
+      const [result] = await executeToolCalls(
+        [ready("Picky", "1", { bad: true })],
+        batch(),
+        r.host,
+      );
+      expect(result?.outcome).toBe("denied");
+      expect(seen).toEqual({ refuse: [], ran: [] });
+    });
+
+    it("runs a call whose answer came back after a restart, without asking the tool", async () => {
+      const seen = { refuse: [] as unknown[], ran: [] as unknown[] };
+      const r = await makeHost([picky(seen)]);
+      r.host.restoredPermission = () => ({
+        suggestions: [],
+        wait: async () => ({ behavior: "allow", scope: "once" }),
+      });
+      const [result] = await executeToolCalls(
+        [ready("Picky", "1", { bad: true })],
+        batch(),
+        r.host,
+      );
+      expect(result?.outcome).toBe("success");
+      expect(seen).toEqual({ refuse: [], ran: [{ bad: true }] });
+    });
+
+    it("stops the real Write before anything is made", async () => {
+      const r = await makeHost([writeTool], { decide: () => asks });
+      const cwd = r.host.probeContext().cwd;
+      const end = `${path.basename(path.dirname(cwd))}/${path.basename(cwd)}`;
+      const [result] = await executeToolCalls(
+        [ready("Write", "1", { file_path: `${end}/notes/a.txt`, content: "x\n" })],
+        batch(),
+        r.host,
+      );
+      expect(result?.outcome).toBe("error");
+      expect((result?.result.content[0] as { text: string } | undefined)?.text).toBe(
+        [
+          `Error: Nothing was written. "${end}/notes/a.txt" begins with the end of the working directory's own path, and a relative path already starts in the working directory, so it names folders that do not exist.`,
+          `Did you mean ${cwd}/notes/a.txt?`,
+          "To create those folders after all, give the full absolute path.",
+        ].join("\n"),
+      );
+      expect(await readdir(cwd)).toEqual([]);
+      // The path that was meant is written.
+      const [again] = await executeToolCalls(
+        [ready("Write", "2", { file_path: `${cwd}/notes/a.txt`, content: "x\n" })],
+        batch(),
+        r.host,
+      );
+      expect(again?.outcome).toBe("success");
+      expect(await readdir(cwd)).toEqual(["notes"]);
     });
 
     it("goes on to the permission check when the tool has nothing against the call", async () => {

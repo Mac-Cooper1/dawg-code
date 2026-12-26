@@ -475,27 +475,6 @@ async function settle(
         input = checked.value;
       }
     }
-    // Added (wrong paths): a call the tool can tell is a slip fails here, before anyone is asked
-    // to allow it. Hooks hear of it as of any call that failed.
-    const refusal = await refusalOf(tool, input, host);
-    if (refusal !== null) {
-      if (!batch.signal.aborted && host.postToolUseFailure !== undefined) {
-        await host.postToolUseFailure(
-          {
-            turnId: batch.turnId,
-            toolCallId: call.id,
-            toolName: tool.name,
-            input,
-            error: refusal,
-            isInterrupt: false,
-            // The tool never ran.
-            durationMs: null,
-          },
-          batch.signal,
-        );
-      }
-      return textResult(refusal, "error", true);
-    }
     const state = host.permissionState();
     let query: PermissionQuery;
     try {
@@ -513,6 +492,11 @@ async function settle(
     approvedWorkflow = workflowOf(query);
     let decision: PermissionDecision = host.permissions.decide(query, state);
     if (decision.behavior === "deny") return textResult(decision.message, "denied", true);
+    // Added (wrong paths): a call the tool can tell is a slip fails here, before anyone (the
+    // person, a hook or auto mode's judge) is asked to allow it. A call the rules or the mode
+    // deny has been denied above. It never ran, so PostToolUseFailure hooks do not hear of it.
+    const refusal = await refusalOf(tool, input, host);
+    if (refusal !== null) return textResult(refusal, "error", true);
     // A hook's allow skips the prompt the mode would show, and only that one; its ask makes one.
     // Neither gets past a deny.
     if (

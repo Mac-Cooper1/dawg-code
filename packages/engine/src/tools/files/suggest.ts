@@ -6,7 +6,7 @@ import type { Dirent } from "node:fs";
 import { readdir, stat } from "node:fs/promises";
 import path from "node:path";
 import { cleanToolPath } from "./paths.ts";
-import { shortenedFolder } from "./shortened-folder.ts";
+import { shortenedFolders } from "./shortened-folder.ts";
 
 export interface MissingPathHelp {
   /** The first directory on the path that does not exist, when the file's own directory is missing. */
@@ -49,9 +49,8 @@ export async function helpForMissingPath(
   // directory's own path, written again or with its start left off (./shortened-folder.ts).
   const cwd = options.workingDirectories[0];
   if (cwd !== undefined) {
-    const shortened = shortenedFolder(options.rawInput, cwd, options.workingDirectories);
-    if (shortened !== null && shortened.rest.length > 0 && (await isFile(shortened.meant))) {
-      add(shortened.meant);
+    for (const reading of shortenedFolders(options.rawInput, cwd, options.workingDirectories)) {
+      if (reading.rest.length > 0 && (await isFile(reading.meant))) add(reading.meant);
     }
   }
 

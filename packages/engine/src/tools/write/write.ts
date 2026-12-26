@@ -22,8 +22,8 @@ import {
   probePath,
   REPLACEMENT_CHAR,
   readWholeFile,
+  repeatedFolderToBe,
   resolveToolPath,
-  shortenedFolderSlip,
   stripLineNumberPrefixes,
   type TextEncodingName,
   writeWholeFile,
@@ -193,7 +193,7 @@ async function writePath(
 
   // Looked at before any folder is made: a new folder that repeats the working directory's end
   // is said in the result (../files/shortened-folder.ts).
-  const repeats = probe.kind === "missing" ? await shortenedFolderSlip(input.file_path, ctx) : null;
+  const repeats = probe.kind === "missing" ? await repeatedFolderToBe(input.file_path, ctx) : null;
   if (probe.kind === "missing") {
     const parent = path.dirname(filePath);
     try {
@@ -223,7 +223,7 @@ async function writePath(
     ? `Created ${filePath} (${plural(totalLines, "line")}).`
     : `Wrote ${filePath} (${plural(totalLines, "line")}), replacing its previous contents.`;
   if (kept.length > 0) message += ` Kept the file's ${joinWords(kept)}.`;
-  const note = newFolderNote(repeats);
+  const note = newFolderNote(repeats, ctx);
   if (note !== null) message += `\n${note}`;
   const output: ToolOutput = {
     content: textParts(message),

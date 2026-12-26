@@ -5,9 +5,11 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   newFileRefusal,
   newFolderNote,
+  repeatedFolderToBe,
   searchPathHint,
   shortenedFolder,
   shortenedFolderSlip,
+  shortenedFolders,
 } from "./shortened-folder.ts";
 
 describe("shortenedFolder", () => {
@@ -19,6 +21,7 @@ describe("shortenedFolder", () => {
       {
         form: "relative",
         count: 2,
+        firstFolder: "/Users/kim/code/app/code",
         startsIn: "/Users/kim/code/app/code/app",
         rest: ["src", "main.ts"],
         meant: "/Users/kim/code/app/src/main.ts",
@@ -29,6 +32,7 @@ describe("shortenedFolder", () => {
       {
         form: "relative",
         count: 1,
+        firstFolder: "/Users/kim/code/app/app",
         startsIn: "/Users/kim/code/app/app",
         rest: ["src", "main.ts"],
         meant: "/Users/kim/code/app/src/main.ts",
@@ -40,6 +44,7 @@ describe("shortenedFolder", () => {
       {
         form: "relative",
         count: 4,
+        firstFolder: "/Users/kim/code/app/Users",
         startsIn: "/Users/kim/code/app/Users/kim/code/app",
         rest: ["src", "main.ts"],
         meant: "/Users/kim/code/app/src/main.ts",
@@ -50,6 +55,7 @@ describe("shortenedFolder", () => {
       {
         form: "absolute",
         count: 1,
+        firstFolder: "/app",
         startsIn: "/app",
         rest: ["src", "main.ts"],
         meant: "/Users/kim/code/app/src/main.ts",
@@ -60,6 +66,7 @@ describe("shortenedFolder", () => {
       {
         form: "absolute",
         count: 2,
+        firstFolder: "/code",
         startsIn: "/code/app",
         rest: ["README.md"],
         meant: "/Users/kim/code/app/README.md",
@@ -71,12 +78,16 @@ describe("shortenedFolder", () => {
       {
         form: "relative",
         count: 2,
+        firstFolder: "/Users/kim/code/app/code",
         startsIn: "/Users/kim/code/app/code/app",
         rest: [],
         meant: "/Users/kim/code/app",
       },
     ],
-    ["/app/", { form: "absolute", count: 1, startsIn: "/app", rest: [], meant: cwd }],
+    [
+      "/app/",
+      { form: "absolute", count: 1, firstFolder: "/app", startsIn: "/app", rest: [], meant: cwd },
+    ],
   ])("reads %j as the working directory's end and a path inside it", (input, expected) => {
     expect(shortenedFolder(input, cwd)).toEqual({ ...expected, workingDirectory: cwd });
   });
@@ -106,6 +117,7 @@ describe("shortenedFolder", () => {
     ["/"],
   ])("finds nothing in %j", (input) => {
     expect(shortenedFolder(input, cwd)).toBeNull();
+    expect(shortenedFolders(input, cwd)).toEqual([]);
   });
 
   it("leaves a path inside an added working directory alone", () => {
@@ -117,6 +129,7 @@ describe("shortenedFolder", () => {
       form: "relative",
       workingDirectory: "/srv/shared/lib",
       count: 2,
+      firstFolder: "/Users/kim/code/app/shared",
       startsIn: "/Users/kim/code/app/shared/lib",
       rest: ["a.ts"],
       meant: "/srv/shared/lib/a.ts",
@@ -129,16 +142,17 @@ describe("shortenedFolder", () => {
     });
   });
 
-  it("takes the longest end, and the working directory before an added one", () => {
+  it("takes the longest end, and gives every working directory that has it, cwd first", () => {
     // Both end in "app"; only the added one ends in "kit/app".
-    expect(shortenedFolder("kit/app/a.ts", cwd, [cwd, "/srv/kit/app"])).toMatchObject({
-      workingDirectory: "/srv/kit/app",
-      count: 2,
-    });
-    expect(shortenedFolder("app/a.ts", cwd, ["/srv/kit/app", cwd])).toMatchObject({
-      workingDirectory: cwd,
-      count: 1,
-    });
+    expect(shortenedFolders("kit/app/a.ts", cwd, [cwd, "/srv/kit/app"])).toMatchObject([
+      { workingDirectory: "/srv/kit/app", count: 2 },
+    ]);
+    expect(shortenedFolders("app/a.ts", cwd, ["/srv/kit/app", cwd])).toMatchObject([
+      { workingDirectory: cwd, count: 1, meant: `${cwd}/a.ts` },
+      { workingDirectory: "/srv/kit/app", count: 1, meant: "/srv/kit/app/a.ts" },
+    ]);
+    // The same directory named twice is one reading.
+    expect(shortenedFolders("app/a.ts", cwd, [cwd, `${cwd}/`, cwd])).toHaveLength(1);
   });
 
   it("reads ~ as the home directory before looking", () => {
@@ -154,10 +168,20 @@ describe("a shortened working directory on disk", () => {
     for (const dir of made.splice(0)) await rm(dir, { recursive: true, force: true });
   });
 
-  /** `<temporary>/<unique>/code/app`, with src/ and pkg/ in it. */
-  async function project(): Promise<{ cwd: string; unique: string; folders: Folders }> {
+  interface Folders {
+    cwd: string;
+    workingDirectories: string[];
+  }
+
+  async function temporary(): Promise<string> {
     const top = await realpath(await mkdtemp(path.join(tmpdir(), "dawg-short-")));
     made.push(top);
+    return top;
+  }
+
+  /** `<temporary>/<unique>/code/app`, with src/ and pkg/ in it. */
+  async function project(): Promise<{ cwd: string; unique: string; folders: Folders }> {
+    const top = await temporary();
     const cwd = path.join(top, "code", "app");
     await mkdir(path.join(cwd, "src"), { recursive: true });
     await mkdir(path.join(cwd, "pkg"));
@@ -168,20 +192,31 @@ describe("a shortened working directory on disk", () => {
       folders: { cwd, workingDirectories: [cwd] },
     };
   }
-  interface Folders {
-    cwd: string;
-    workingDirectories: string[];
-  }
 
-  it("is a slip while the folder the path starts in is not there", async () => {
+  it("is a slip while the first folder of the path is not there", async () => {
     const { cwd, folders } = await project();
     expect(await shortenedFolderSlip("code/app/src/new.ts", folders)).toMatchObject({
       form: "relative",
+      firstFolder: path.join(cwd, "code"),
       startsIn: path.join(cwd, "code", "app"),
       meant: path.join(cwd, "src", "new.ts"),
+      leadsIntoFolder: true,
     });
-    await mkdir(path.join(cwd, "code", "app"), { recursive: true });
+    expect(await shortenedFolderSlip("code/app/fresh/new.ts", folders)).toMatchObject({
+      leadsIntoFolder: false,
+    });
+  });
+
+  it("is no slip once the path's first folder is there, though the nested folder is still new", async () => {
+    // A project at …/code/app that has a code/ folder of its own: code/app/… is an ordinary path.
+    const { cwd, folders } = await project();
+    await mkdir(path.join(cwd, "code"));
     expect(await shortenedFolderSlip("code/app/src/new.ts", folders)).toBeNull();
+    expect(await repeatedFolderToBe("code/app/src/new.ts", folders)).toMatchObject({
+      startsIn: path.join(cwd, "code", "app"),
+    });
+    await mkdir(path.join(cwd, "code", "app"));
+    expect(await repeatedFolderToBe("code/app/src/new.ts", folders)).toBeNull();
   });
 
   it("is a slip for an absolute path whose first folder does not exist", async () => {
@@ -189,6 +224,7 @@ describe("a shortened working directory on disk", () => {
     expect(await shortenedFolderSlip(`/${unique}/code/app/src/new.ts`, folders)).toMatchObject({
       form: "absolute",
       count: 3,
+      firstFolder: `/${unique}`,
       startsIn: `/${unique}/code/app`,
       meant: path.join(cwd, "src", "new.ts"),
     });
@@ -196,13 +232,12 @@ describe("a shortened working directory on disk", () => {
 
   it("is no slip for an absolute path into a folder that exists", async () => {
     // /tmp is there on every machine the tests run on; the working directory ends in "tmp".
-    const top = await realpath(await mkdtemp(path.join(tmpdir(), "dawg-short-")));
-    made.push(top);
-    const cwd = path.join(top, "tmp");
+    const cwd = path.join(await temporary(), "tmp");
     await mkdir(cwd);
     const folders = { cwd, workingDirectories: [cwd] };
     expect(shortenedFolder("/tmp/notes.txt", cwd)).not.toBeNull();
     expect(await shortenedFolderSlip("/tmp/notes.txt", folders)).toBeNull();
+    expect(await newFileRefusal("/tmp/notes.txt", folders)).toBeNull();
   });
 
   describe("newFileRefusal", () => {
@@ -234,11 +269,13 @@ describe("a shortened working directory on disk", () => {
       }
     });
 
-    it("goes on once the folders have been made, and for the full absolute path", async () => {
+    it("goes on for the full absolute path, and once the path's first folder is there", async () => {
       const { cwd, folders } = await project();
       expect(await newFileRefusal(path.join(cwd, "code/app/src/new.ts"), folders)).toBeNull();
-      await mkdir(path.join(cwd, "code", "app"), { recursive: true });
+      // A project that has a folder named as the first repeated one: src/app/… in …/src/app.
+      await mkdir(path.join(cwd, "code"));
       expect(await newFileRefusal("code/app/src/new.ts", folders)).toBeNull();
+      expect(await newFileRefusal("code/app/page.tsx", folders)).toBeNull();
     });
 
     it("refuses one repeated folder only when the rest leads into a folder that is there", async () => {
@@ -250,7 +287,7 @@ describe("a shortened working directory on disk", () => {
       // A package named after its project is an ordinary thing to create.
       expect(await newFileRefusal("app/__init__.py", folders)).toBeNull();
       expect(await newFileRefusal("app/core/models.py", folders)).toBeNull();
-      // src/main.ts is a file, not a folder the rest leads into.
+      // LICENSE is a file, not a folder the rest leads into.
       await writeFile(path.join(cwd, "LICENSE"), "MIT\n");
       expect(await newFileRefusal("app/LICENSE/x", folders)).toBeNull();
     });
@@ -260,16 +297,27 @@ describe("a shortened working directory on disk", () => {
       const input = `/${unique}/code/app/pkg/new.py`;
       expect(await newFileRefusal(input, folders)).toBe(
         [
-          `Nothing was written. /${unique}/code/app does not exist: "${input}" begins with the end of the working directory's own path, with the start of it left off.`,
+          `Nothing was written. /${unique} does not exist: "${input}" begins with the end of the working directory's own path, with the start of it left off.`,
           `Did you mean ${cwd}/pkg/new.py?`,
         ].join("\n"),
       );
     });
 
+    it("refuses a path that is the working directory's end and nothing more", async () => {
+      const { cwd, unique, folders } = await project();
+      expect(await newFileRefusal("code/app", folders)).toBe(
+        `Nothing was written. "code/app" is the end of the working directory's own path and nothing more, so it most likely means that directory itself, ${cwd}, not a file. Give the path of a file in it.`,
+      );
+      expect(await newFileRefusal(`/${unique}/code/app`, folders)).toContain(
+        "and nothing more, so it most likely means that directory itself",
+      );
+      // One name alone is a file called as its folder is.
+      expect(await newFileRefusal("app", folders)).toBeNull();
+    });
+
     it("says which working directory it means when that is an added one", async () => {
       const { cwd, folders } = await project();
-      const top = await realpath(await mkdtemp(path.join(tmpdir(), "dawg-short-")));
-      made.push(top);
+      const top = await temporary();
       const added = path.join(top, "shared", "lib");
       await mkdir(added, { recursive: true });
       const both = { cwd: folders.cwd, workingDirectories: [cwd, added] };
@@ -280,15 +328,37 @@ describe("a shortened working directory on disk", () => {
           "To create those folders after all, give the full absolute path.",
         ].join("\n"),
       );
+      const short = `/${path.basename(top)}/shared/lib/a.ts`;
+      expect(await newFileRefusal(short, both)).toBe(
+        [
+          `Nothing was written. /${path.basename(top)} does not exist: "${short}" begins with the end of the path of the working directory ${added}, with the start of it left off.`,
+          `Did you mean ${added}/a.ts?`,
+        ].join("\n"),
+      );
     });
 
-    it("has nothing against ordinary paths, or a path that is only the folder", async () => {
+    it("picks, of two working directories with the same name, the one the path leads into", async () => {
+      const first = path.join(await temporary(), "app");
+      const second = path.join(await temporary(), "app");
+      await mkdir(path.join(first, "docs"), { recursive: true });
+      await mkdir(path.join(second, "lib"), { recursive: true });
+      const both = { cwd: first, workingDirectories: [first, second] };
+      expect(await newFileRefusal("app/lib/x.ts", both)).toContain(
+        `Did you mean ${second}/lib/x.ts?`,
+      );
+      expect(await newFileRefusal("app/docs/x.md", both)).toContain(
+        `Did you mean ${first}/docs/x.md?`,
+      );
+      // Neither has it: created as written (one repeated name with nothing to say it is a slip).
+      expect(await newFileRefusal("app/other/x.ts", both)).toBeNull();
+    });
+
+    it("has nothing against ordinary paths", async () => {
       const { cwd, folders } = await project();
       expect(await newFileRefusal("src/new.ts", folders)).toBeNull();
       expect(await newFileRefusal("new.ts", folders)).toBeNull();
       expect(await newFileRefusal(path.join(cwd, "src", "new.ts"), folders)).toBeNull();
       expect(await newFileRefusal("../elsewhere/new.ts", folders)).toBeNull();
-      expect(await newFileRefusal("code/app", folders)).toBeNull();
     });
 
     it("shows the path without the quotes or backticks it came in", async () => {
@@ -304,17 +374,35 @@ describe("a shortened working directory on disk", () => {
       const { cwd, folders } = await project();
       // One repeated name with nothing to say it is a slip: created as written, with a note.
       expect(await newFileRefusal("app/__init__.py", folders)).toBeNull();
-      expect(newFolderNote(await shortenedFolderSlip("app/__init__.py", folders))).toBe(
+      expect(newFolderNote(await repeatedFolderToBe("app/__init__.py", folders), folders)).toBe(
         `Note: ${cwd}/app is a new folder, and it repeats the end of the working directory's own path. If you meant ${cwd}/__init__.py, write the file there and delete this one.`,
+      );
+      // The path's first folder is there, the nested one is new.
+      await mkdir(path.join(cwd, "code"));
+      expect(newFolderNote(await repeatedFolderToBe("code/app/page.tsx", folders), folders)).toBe(
+        `Note: ${cwd}/code/app is a new folder, and it repeats the end of the working directory's own path. If you meant ${cwd}/page.tsx, write the file there and delete this one.`,
+      );
+    });
+
+    it("names an added working directory when the folder repeats that one's end", async () => {
+      const { cwd } = await project();
+      const added = path.join(await temporary(), "web");
+      await mkdir(added);
+      const both = { cwd, workingDirectories: [cwd, added] };
+      expect(newFolderNote(await repeatedFolderToBe("web/new/x.ts", both), both)).toBe(
+        `Note: ${cwd}/web is a new folder, and it repeats the end of the path of the working directory ${added}. If you meant ${added}/new/x.ts, write the file there and delete this one.`,
       );
     });
 
     it("has nothing to add for any other new file, or once the folder is there", async () => {
       const { cwd, folders } = await project();
-      expect(newFolderNote(await shortenedFolderSlip("src/new.ts", folders))).toBeNull();
-      expect(newFolderNote(await shortenedFolderSlip("code/app", folders))).toBeNull();
+      expect(newFolderNote(await repeatedFolderToBe("src/new.ts", folders), folders)).toBeNull();
+      expect(newFolderNote(await repeatedFolderToBe("code/app", folders), folders)).toBeNull();
+      expect(newFolderNote(await repeatedFolderToBe("app", folders), folders)).toBeNull();
       await mkdir(path.join(cwd, "app"));
-      expect(newFolderNote(await shortenedFolderSlip("app/__init__.py", folders))).toBeNull();
+      expect(
+        newFolderNote(await repeatedFolderToBe("app/__init__.py", folders), folders),
+      ).toBeNull();
     });
   });
 
@@ -350,6 +438,15 @@ describe("a shortened working directory on disk", () => {
         " Did you mean the working directory /srv/shared/lib?",
       );
       expect(await searchPathHint("/lib", folders)).toBe("");
+    });
+
+    it("looks in every working directory with that end for the folder", async () => {
+      const first = path.join(await temporary(), "app");
+      const second = path.join(await temporary(), "app");
+      await mkdir(first);
+      await mkdir(path.join(second, "lib"), { recursive: true });
+      const both = { cwd: first, workingDirectories: [first, second] };
+      expect(await searchPathHint("/app/lib", both)).toBe(` Did you mean ${second}/lib?`);
     });
   });
 });

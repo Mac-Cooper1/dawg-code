@@ -10,7 +10,8 @@
  *   - absolute: `/app/src/main.ts`, where `/app` does not exist.
  *
  * Both most likely mean `src/main.ts` in the working directory. A path is still taken as written
- * when the folder it starts in is really there (`app/app` is an ordinary layout).
+ * when its first folder is really there: `src/app/page.tsx` in `/Users/kim/src/app` is an
+ * ordinary path once the project has a `src` folder.
  */
 import { stat } from "node:fs/promises";
 import path from "node:path";
@@ -23,7 +24,9 @@ export interface ShortenedFolder {
   workingDirectory: string;
   /** How many of the path's first segments repeat that end. */
   count: number;
-  /** The directory the path starts in as written (absolute). */
+  /** The first folder of the path as written (absolute): `<cwd>/code`, or `/app`. */
+  firstFolder: string;
+  /** The folder all the repeated segments name as written (absolute): `<cwd>/code/app`. */
   startsIn: string;
   /** What is left of the path after that start; empty when the path is only the start. */
   rest: string[];
@@ -32,55 +35,75 @@ export interface ShortenedFolder {
 }
 
 /**
- * The reading of `input` as a working directory's end plus a path inside it, or null when the
- * path does not start that way. Looks at the text of the paths only.
+ * The readings of `input` as a working directory's end plus a path inside it: one for each
+ * working directory with the longest end the path starts with, `cwd` first. Empty when the path
+ * does not start that way. Looks at the text of the paths only.
  *
  * `cwd` is where a relative path starts; `workingDirectories` are all of them, `cwd` included.
- * The longest repeated end wins, and `cwd` before the others.
  */
+export function shortenedFolders(
+  input: string,
+  cwd: string,
+  workingDirectories: readonly string[] = [cwd],
+  home?: string,
+): ShortenedFolder[] {
+  if (path.sep !== "/") return [];
+  const cleaned = cleanToolPath(input, home);
+  const parts = cleaned.split("/").filter((part) => part !== "" && part !== ".");
+  // A path that climbs with ".." is not guessed at.
+  const first = parts[0];
+  if (first === undefined || parts.includes("..")) return [];
+  const absolute = path.isAbsolute(cleaned);
+  const base = path.resolve(cwd);
+  const directories = [base];
+  for (const dir of workingDirectories) {
+    const resolved = path.resolve(dir);
+    if (!directories.includes(resolved)) directories.push(resolved);
+  }
+  if (absolute) {
+    // An absolute path inside a working directory is as right as a path can be.
+    const whole = `/${parts.join("/")}`;
+    if (directories.some((dir) => whole === dir || whole.startsWith(`${dir}/`))) return [];
+  }
+
+  let longest = 0;
+  const found: { dir: string; count: number }[] = [];
+  for (const dir of directories) {
+    const own = dir.split("/").filter((part) => part !== "");
+    for (let count = Math.min(own.length, parts.length); count >= Math.max(1, longest); count--) {
+      const from = own.length - count;
+      if (parts.slice(0, count).every((part, i) => part === own[from + i])) {
+        longest = count;
+        found.push({ dir, count });
+        break;
+      }
+    }
+  }
+  return found
+    .filter((reading) => reading.count === longest)
+    .map(({ dir, count }) => {
+      const start = parts.slice(0, count);
+      const rest = parts.slice(count);
+      return {
+        form: absolute ? "absolute" : "relative",
+        workingDirectory: dir,
+        count,
+        firstFolder: absolute ? path.join("/", first) : path.join(base, first),
+        startsIn: absolute ? path.join("/", ...start) : path.join(base, ...start),
+        rest,
+        meant: path.join(dir, ...rest),
+      };
+    });
+}
+
+/** The first of `shortenedFolders`: the working directory's own reading when it has one. */
 export function shortenedFolder(
   input: string,
   cwd: string,
   workingDirectories: readonly string[] = [cwd],
   home?: string,
 ): ShortenedFolder | null {
-  if (path.sep !== "/") return null;
-  const cleaned = cleanToolPath(input, home);
-  const parts = cleaned.split("/").filter((part) => part !== "" && part !== ".");
-  // A path that climbs with ".." is not guessed at.
-  if (parts.length === 0 || parts.includes("..")) return null;
-  const absolute = path.isAbsolute(cleaned);
-  const directories = [cwd, ...workingDirectories.filter((dir) => dir !== cwd)].map((dir) =>
-    path.resolve(dir),
-  );
-  if (absolute) {
-    // An absolute path inside a working directory is as right as a path can be.
-    const whole = `/${parts.join("/")}`;
-    if (directories.some((dir) => whole === dir || whole.startsWith(`${dir}/`))) return null;
-  }
-
-  let best: { dir: string; count: number } | null = null;
-  for (const dir of directories) {
-    const own = dir.split("/").filter((part) => part !== "");
-    for (let count = Math.min(own.length, parts.length); count > (best?.count ?? 0); count--) {
-      const from = own.length - count;
-      if (parts.slice(0, count).every((part, i) => part === own[from + i])) {
-        best = { dir, count };
-        break;
-      }
-    }
-  }
-  if (best === null) return null;
-  const start = parts.slice(0, best.count);
-  const rest = parts.slice(best.count);
-  return {
-    form: absolute ? "absolute" : "relative",
-    workingDirectory: best.dir,
-    count: best.count,
-    startsIn: absolute ? path.join("/", ...start) : path.join(path.resolve(cwd), ...start),
-    rest,
-    meant: path.join(best.dir, ...rest),
-  };
+  return shortenedFolders(input, cwd, workingDirectories, home)[0] ?? null;
 }
 
 export interface Folders {
@@ -90,18 +113,55 @@ export interface Folders {
   readonly workingDirectories: readonly string[];
 }
 
+export interface ShortenedFolderOnDisk extends ShortenedFolder {
+  /** Whether the rest of the path leads into a folder that working directory already has. */
+  leadsIntoFolder: boolean;
+}
+
 /**
- * The reading above when the folder the path starts in is not there, so the path cannot be right
- * as written. Null when it is there, or when the path does not start with a working directory's
- * end.
+ * The reading of a path whose first folder is not there, so the path cannot be right as written.
+ * Null when that folder is there, or when the path does not start with a working directory's
+ * end. Of several working directories with the same end, the one the rest of the path leads into.
  */
 export async function shortenedFolderSlip(
   input: string,
   folders: Folders,
-): Promise<ShortenedFolder | null> {
-  const found = shortenedFolder(input, folders.cwd, folders.workingDirectories);
-  if (found === null || (await isDirectory(found.startsIn))) return null;
-  return found;
+): Promise<ShortenedFolderOnDisk | null> {
+  const reading = await readingOnDisk(input, folders);
+  if (reading === null || (await isDirectory(reading.firstFolder))) return null;
+  return reading;
+}
+
+/**
+ * The reading of a path that would put a new folder with the working directory's end inside it:
+ * the folder its repeated segments name is not there. Wider than a slip: `src/app/page.tsx` in
+ * `/Users/kim/src/app` is no slip once `src` exists, and `src/app` is still new.
+ */
+export async function repeatedFolderToBe(
+  input: string,
+  folders: Folders,
+): Promise<ShortenedFolderOnDisk | null> {
+  const reading = await readingOnDisk(input, folders);
+  if (reading === null || (await isDirectory(reading.startsIn))) return null;
+  return reading;
+}
+
+async function readingOnDisk(
+  input: string,
+  folders: Folders,
+): Promise<ShortenedFolderOnDisk | null> {
+  const readings = shortenedFolders(input, folders.cwd, folders.workingDirectories);
+  let chosen: ShortenedFolderOnDisk | null = null;
+  for (const reading of readings) {
+    const into = reading.rest[0];
+    const leadsIntoFolder =
+      reading.rest.length >= 2 &&
+      into !== undefined &&
+      (await isDirectory(path.join(reading.workingDirectory, into)));
+    if (leadsIntoFolder) return { ...reading, leadsIntoFolder };
+    chosen ??= { ...reading, leadsIntoFolder };
+  }
+  return chosen;
 }
 
 /**
@@ -110,47 +170,58 @@ export async function shortenedFolderSlip(
  *
  * Creating it would also create the folder the path starts in, a second copy of the working
  * directory's end. That is refused, with the path that was most likely meant, and that path is
- * the only one the message spells out: a small model copies what it is shown. Giving the
- * absolute path, or making the folder first, is how to say that the folder is wanted.
+ * the only one inside a working directory the message spells out: a small model copies what it
+ * is shown. To say that the folder is wanted: for a relative path, give the absolute path or
+ * make the folder first; for an absolute one, make the folder first.
  */
 export async function newFileRefusal(input: string, folders: Folders): Promise<string | null> {
   const slip = await shortenedFolderSlip(input, folders);
-  if (slip === null || slip.rest.length === 0) return null;
-  if (slip.form === "relative" && slip.count === 1) {
-    // One repeated name is also how a project gets a folder of its own name (a Python package,
-    // `app/app`), and that folder is new once. It is a slip only when the rest of the path leads
-    // into a folder the working directory already has.
-    const first = slip.rest[0];
-    if (slip.rest.length < 2 || first === undefined) return null;
-    if (!(await isDirectory(path.join(slip.workingDirectory, first)))) return null;
-  }
+  if (slip === null) return null;
+  const relative = slip.form === "relative";
   const shown = cleanToolPath(input);
-  if (slip.form === "absolute") {
+  const cwd = path.resolve(folders.cwd);
+  const own = slip.workingDirectory === cwd;
+  const end = own
+    ? "the end of the working directory's own path"
+    : `the end of the path of the working directory ${slip.workingDirectory}`;
+  if (slip.rest.length === 0) {
+    // One name alone is a file called as its folder is, an ordinary thing to create.
+    if (relative && slip.count === 1) return null;
+    return `Nothing was written. "${shown}" is ${end} and nothing more, so it most likely means that directory itself, ${slip.workingDirectory}, not a file. Give the path of a file in it.`;
+  }
+  // One repeated name is also how a project gets a folder of its own name (a Python package,
+  // `app/app`), and that folder is new once. It is a slip only when the rest of the path leads
+  // into a folder the working directory already has.
+  if (relative && slip.count === 1 && !slip.leadsIntoFolder) return null;
+  if (!relative) {
     return [
-      `Nothing was written. ${slip.startsIn} does not exist: "${shown}" begins with the end of the working directory's own path, with the start of it left off.`,
+      `Nothing was written. ${slip.firstFolder} does not exist: "${shown}" begins with ${end}, with the start of it left off.`,
       `Did you mean ${slip.meant}?`,
     ].join("\n");
   }
-  const cwd = path.resolve(folders.cwd);
-  const why =
-    slip.workingDirectory === cwd
-      ? `"${shown}" begins with the end of the working directory's own path, and a relative path already starts in the working directory, so it names folders that do not exist.`
-      : `"${shown}" begins with the end of the path of the working directory ${slip.workingDirectory}, but a relative path starts in ${cwd}, so it names folders that do not exist.`;
+  const starts = own
+    ? "and a relative path already starts in the working directory"
+    : `but a relative path starts in ${cwd}`;
   return [
-    `Nothing was written. ${why}`,
+    `Nothing was written. "${shown}" begins with ${end}, ${starts}, so it names folders that do not exist.`,
     `Did you mean ${slip.meant}?`,
     "To create those folders after all, give the full absolute path.",
   ].join("\n");
 }
 
 /**
- * What to add to "Created <file>" for a file that was written where `slip` said, in a folder
- * that was not there before: one repeated name with nothing to say it was a slip (see
- * `newFileRefusal`), or a path the person's own answer set. Null when there is nothing to add.
+ * What to add to "Created <file>" for a file that was written where its path said, in a folder
+ * that was not there before and repeats a working directory's end (`reading` is from
+ * `repeatedFolderToBe`, looked up before any folder was made). That is a path `newFileRefusal`
+ * let through, or one the person's own answer set. Null when there is nothing to add.
  */
-export function newFolderNote(slip: ShortenedFolder | null): string | null {
-  if (slip === null || slip.rest.length === 0) return null;
-  return `Note: ${slip.startsIn} is a new folder, and it repeats the end of the working directory's own path. If you meant ${slip.meant}, write the file there and delete this one.`;
+export function newFolderNote(reading: ShortenedFolder | null, folders: Folders): string | null {
+  if (reading === null || reading.rest.length === 0) return null;
+  const end =
+    reading.workingDirectory === path.resolve(folders.cwd)
+      ? "the end of the working directory's own path"
+      : `the end of the path of the working directory ${reading.workingDirectory}`;
+  return `Note: ${reading.startsIn} is a new folder, and it repeats ${end}. If you meant ${reading.meant}, write the file there and delete this one.`;
 }
 
 /**
@@ -158,14 +229,16 @@ export function newFolderNote(slip: ShortenedFolder | null): string | null {
  * the path most likely means. Empty when the path does not look like one.
  */
 export async function searchPathHint(input: string, folders: Folders): Promise<string> {
-  const found = shortenedFolder(input, folders.cwd, folders.workingDirectories);
-  if (found === null) return "";
-  if (found.rest.length === 0) {
-    return found.workingDirectory === path.resolve(folders.cwd)
-      ? ` Did you mean the working directory, ${found.workingDirectory}? Leave path out to search it.`
-      : ` Did you mean the working directory ${found.workingDirectory}?`;
+  const readings = shortenedFolders(input, folders.cwd, folders.workingDirectories);
+  for (const reading of readings) {
+    if (reading.rest.length === 0) {
+      return reading.workingDirectory === path.resolve(folders.cwd)
+        ? ` Did you mean the working directory, ${reading.workingDirectory}? Leave path out to search it.`
+        : ` Did you mean the working directory ${reading.workingDirectory}?`;
+    }
+    if (await exists(reading.meant)) return ` Did you mean ${reading.meant}?`;
   }
-  return (await exists(found.meant)) ? ` Did you mean ${found.meant}?` : "";
+  return "";
 }
 
 async function isDirectory(p: string): Promise<boolean> {

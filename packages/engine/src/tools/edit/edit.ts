@@ -21,8 +21,8 @@ import {
   plural,
   probePath,
   readWholeFile,
+  repeatedFolderToBe,
   resolveToolPath,
-  shortenedFolderSlip,
   splitModelLines,
   writeWholeFile,
 } from "../files/index.ts";
@@ -236,7 +236,7 @@ async function createFile(
 ): Promise<ToolOutput> {
   const content = input.new_string;
   // As Write: a new folder that repeats the working directory's end is said in the result.
-  const note = newFolderNote(await shortenedFolderSlip(input.file_path, ctx));
+  const note = newFolderNote(await repeatedFolderToBe(input.file_path, ctx), ctx);
   try {
     // Phase 6, milestone 3: a dawg's through its sandbox.
     await makeParents(ctx, path.dirname(filePath));
