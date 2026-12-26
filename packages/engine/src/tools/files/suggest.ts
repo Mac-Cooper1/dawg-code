@@ -5,6 +5,8 @@
 import type { Dirent } from "node:fs";
 import { readdir, stat } from "node:fs/promises";
 import path from "node:path";
+import { cleanToolPath } from "./paths.ts";
+import { shortenedFolder } from "./shortened-folder.ts";
 
 export interface MissingPathHelp {
   /** The first directory on the path that does not exist, when the file's own directory is missing. */
@@ -40,6 +42,35 @@ export async function helpForMissingPath(
     for (const dir of options.workingDirectories) {
       const candidate = path.join(dir, options.rawInput.trim());
       if (await isFile(candidate)) add(candidate);
+    }
+  }
+
+  // "code/app/src/app.ts" or "/app/src/app.ts" in /Users/kim/code/app: the end of the working
+  // directory's own path, written again or with its start left off (./shortened-folder.ts).
+  const cwd = options.workingDirectories[0];
+  if (cwd !== undefined) {
+    const shortened = shortenedFolder(options.rawInput, cwd, options.workingDirectories);
+    if (shortened !== null && shortened.rest.length > 0 && (await isFile(shortened.meant))) {
+      add(shortened.meant);
+    }
+  }
+
+  // "/project/src/app.ts" when the file is src/app.ts, whatever the model took the project's
+  // folder to be: the longest ending of the path that is a file in a working directory.
+  const parts = cleanToolPath(options.rawInput)
+    .split(path.sep)
+    .filter((part) => part !== "" && part !== ".");
+  if (!parts.includes("..")) {
+    for (let from = 1; from < parts.length - 1; from++) {
+      let hit = false;
+      for (const dir of options.workingDirectories) {
+        const candidate = path.join(dir, ...parts.slice(from));
+        if (await isFile(candidate)) {
+          add(candidate);
+          hit = true;
+        }
+      }
+      if (hit) break;
     }
   }
 

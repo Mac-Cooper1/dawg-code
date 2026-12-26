@@ -19,6 +19,7 @@ import type {
 } from "../../contracts/tools.ts";
 import { commandLine, runInside } from "../../sandbox/inside.ts";
 import { confinedSandbox, type SessionSandbox } from "../../sandbox/session.ts";
+import { searchPathHint } from "../files/shortened-folder.ts";
 
 export interface GlobInput {
   pattern: string;
@@ -101,7 +102,11 @@ export const globTool: ToolDefinition<GlobInput> = {
     const plan = planGlob(input, ctx.cwd);
     const searchRoot = path.resolve(ctx.cwd, input.path?.trim() ? input.path : ".");
     const rootInfo = await stat(searchRoot).catch(() => null);
-    if (!rootInfo) return errorOutput(`The directory ${searchRoot} does not exist.`);
+    if (!rootInfo) {
+      // "/app" or "code/app" in /Users/kim/code/app: the working directory, written short.
+      const hint = await searchPathHint(input.path ?? "", ctx);
+      return errorOutput(`The directory ${searchRoot} does not exist.${hint}`);
+    }
     if (!rootInfo.isDirectory()) return errorOutput(`${searchRoot} is not a directory.`);
 
     const display = (count: number, truncated: boolean): SearchDisplay => ({

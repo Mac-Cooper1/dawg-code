@@ -271,6 +271,79 @@ describe("Write", () => {
   });
 });
 
+describe("Write's refusal of a path that repeats the working directory", () => {
+  /** The folder's own name and its parent's: the end of the working directory's path. */
+  const end = (dir: string) => `${path.basename(path.dirname(dir))}/${path.basename(dir)}`;
+  const refuse = (ctx: ToolContext, file_path: string) =>
+    writeTool.refuse?.({ file_path, content: "x\n" }, ctx);
+
+  it("refuses a new file whose path starts with the working directory's end", async () => {
+    const { dir, ctx } = await setup();
+    await mkdir(path.join(dir, "notes"));
+    expect(await refuse(ctx, `${end(dir)}/notes/pace.py`)).toBe(
+      [
+        `Nothing was written. "${end(dir)}/notes/pace.py" begins with the end of the working directory's own path, and a relative path already starts in the working directory, so it names folders that do not exist.`,
+        `Did you mean ${dir}/notes/pace.py?`,
+        "To create those folders after all, give the full absolute path.",
+      ].join("\n"),
+    );
+    // The path with only its first "/" left off, and the absolute form of the same slip.
+    expect(await refuse(ctx, `${dir.slice(1)}/answer.txt`)).toContain(
+      `Did you mean ${dir}/answer.txt?`,
+    );
+    expect(await refuse(ctx, `/${path.basename(dir)}/notes/pace.py`)).toContain(
+      `Did you mean ${dir}/notes/pace.py?`,
+    );
+    expect(await readdir(dir)).toEqual(["notes"]);
+  });
+
+  it("has nothing against other new files, or a file that is there", async () => {
+    const { dir, ctx } = await setup();
+    expect(await refuse(ctx, "notes/pace.py")).toBeNull();
+    expect(await refuse(ctx, path.join(dir, "notes/pace.py"))).toBeNull();
+    expect(await refuse(ctx, "")).toBeNull();
+    // One repeated name with nothing to say it is a slip: a folder named after its project.
+    expect(await refuse(ctx, `${path.basename(dir)}/__init__.py`)).toBeNull();
+    // A nested folder that exists is a place like any other, and so is a file in it.
+    await mkdir(path.join(dir, end(dir)), { recursive: true });
+    expect(await refuse(ctx, `${end(dir)}/new.txt`)).toBeNull();
+    await writeFile(path.join(dir, end(dir), "old.txt"), "old\n");
+    expect(await refuse(ctx, `${end(dir)}/old.txt`)).toBeNull();
+  });
+
+  it("is asked before the call runs: the run itself writes where it is told", async () => {
+    // The person's own answer to a permission request may set such a path; that one is theirs.
+    const { dir, ctx } = await setup();
+    const out = await writeTool.execute({ file_path: `${end(dir)}/kept.txt`, content: "x\n" }, ctx);
+    expect(out.isError).toBeFalsy();
+    expect(await readFile(path.join(dir, end(dir), "kept.txt"), "utf8")).toBe("x\n");
+    expect(text(out, dir)).toBe(
+      [
+        `Created <dir>/${end(dir)}/kept.txt (1 line).`,
+        `Note: <dir>/${end(dir)} is a new folder, and it repeats the end of the working directory's own path. If you meant <dir>/kept.txt, write the file there and delete this one.`,
+      ].join("\n"),
+    );
+  });
+
+  it("creates a file in a new folder named as the working directory, and says so once", async () => {
+    // One repeated name with nothing to say it is a slip: a folder named after its project.
+    const { dir, ctx } = await setup();
+    const name = path.basename(dir);
+    expect(await refuse(ctx, `${name}/__init__.py`)).toBeNull();
+    const first = await writeTool.execute({ file_path: `${name}/__init__.py`, content: "" }, ctx);
+    expect(text(first, dir)).toBe(
+      [
+        `Created <dir>/${name}/__init__.py (0 lines).`,
+        `Note: <dir>/${name} is a new folder, and it repeats the end of the working directory's own path. If you meant <dir>/__init__.py, write the file there and delete this one.`,
+      ].join("\n"),
+    );
+    const second = await writeTool.execute({ file_path: `${name}/core.py`, content: "" }, ctx);
+    expect(text(second, dir)).toBe(`Created <dir>/${name}/core.py (0 lines).`);
+    const other = await writeTool.execute({ file_path: "fresh/a.py", content: "" }, ctx);
+    expect(text(other, dir)).toBe("Created <dir>/fresh/a.py (0 lines).");
+  });
+});
+
 describe("atomic writes", () => {
   it("leave the original intact and no temporary file when the write fails", async () => {
     const { dir } = await setup();

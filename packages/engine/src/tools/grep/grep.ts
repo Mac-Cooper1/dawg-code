@@ -21,6 +21,7 @@ import { commandLine, quoted } from "../../sandbox/inside.ts";
 import type { WrappedCommand } from "../../sandbox/runtime.ts";
 import { confinedSandbox, type SessionSandbox } from "../../sandbox/session.ts";
 import { type ProcessHandle, spawnInGroup } from "../exec/process.ts";
+import { searchPathHint } from "../files/shortened-folder.ts";
 import { clearRipgrepCache, RipgrepNotFoundError, resolveRipgrep } from "../ripgrep/resolve.ts";
 
 export interface GrepInput {
@@ -199,7 +200,11 @@ export function createGrepTool(options: GrepToolOptions = {}): ToolDefinition<Gr
       if (input.pattern === "") return errorOutput("The pattern is empty.");
       const searchPath = searchPathOf(input, ctx.cwd);
       const info = await stat(searchPath).catch(() => null);
-      if (!info) return errorOutput(`The path ${searchPath} does not exist.`);
+      if (!info) {
+        // "/app" or "code/app" in /Users/kim/code/app: the working directory, written short.
+        const hint = await searchPathHint(input.path ?? "", ctx);
+        return errorOutput(`The path ${searchPath} does not exist.${hint}`);
+      }
 
       let rgPath: string;
       try {

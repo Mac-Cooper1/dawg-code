@@ -237,6 +237,15 @@ Zero matches returns the closest region of the file with a short diff against `o
 
 **Shared behaviour.** Every tool returns either a result or a structured error the model can act on. Oversized results are saved under the session's `tool-results/` folder and replaced by a summary plus the path. Read-only tools (`Read`, `Glob`, `Grep`) may run concurrently; everything else runs in the order the model emitted it.
 
+**A path that starts with the working directory's end (added with the benchmark, December 2026).** A small model that is given a long working directory sometimes writes only the end of it. In `/Users/kim/code/app` that is `code/app/src/main.ts`, which as a relative path names `/Users/kim/code/app/code/app/src/main.ts`, or `/app/src/main.ts`. In the first benchmark runs, 18 of the 97 paths the 4B model gave to a file tool were of this kind, and two files were written into a nested copy of the working directory ([`../measurements/intel-laptop/wrong-paths.md`](../measurements/intel-laptop/wrong-paths.md)). `tools/files/shortened-folder.ts` reads such a path as the working directory plus the rest of the path:
+
+- `Write`, and `Edit` when it would create the file, refuse a new file at such a path while the folder the path starts in does not exist, and name the path that was most likely meant. Nothing is created. That path is the only one the message spells out, since a small model copies a path it is shown.
+- The refusal comes before the permission check (`ToolDefinition.refuse`), so nobody is asked to allow a path the tool will not write. An input the person's own answer set is run as it is.
+- Giving the full absolute path, or making the folder first, is how to say that the folder is wanted.
+- One repeated name (`app/…`) is refused only when the rest of the path leads into a folder the working directory already has, since a project often gets a folder of its own name. Otherwise the file is created as written, and the result says that it went into a new folder that repeats the working directory's end.
+- A missing file's message (`Read`, `Edit`, `NotebookEdit`, `LSP`) offers that reading first, then the longest ending of the path that is a file in a working directory, then what it offered before.
+- `Glob` and `Grep` name the working directory when a search path of this kind does not exist.
+
 ### Permissions
 
 **Modes**

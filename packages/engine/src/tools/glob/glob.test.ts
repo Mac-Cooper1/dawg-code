@@ -144,6 +144,20 @@ describe("Glob", () => {
     expect(text(out)).toBe("No files found matching **/*.rs.");
   });
 
+  it("names the working directory for a search path that is only its end", async () => {
+    await tree(["src/a.ts"]);
+    const short = `/${path.basename(root)}`;
+    expect(text(await run({ pattern: "**/*.ts", path: short }))).toBe(
+      `The directory ${short} does not exist. Did you mean the working directory, ${root}? Leave path out to search it.`,
+    );
+    expect(text(await run({ pattern: "*.ts", path: `${short}/src` }))).toBe(
+      `The directory ${short}/src does not exist. Did you mean ${root}/src?`,
+    );
+    expect(text(await run({ pattern: "*.ts", path: "nowhere" }))).toBe(
+      `The directory ${path.join(root, "nowhere")} does not exist.`,
+    );
+  });
+
   it("reports a missing or non-directory search path as an error", async () => {
     await tree(["a.txt"]);
     expect((await run({ pattern: "*", path: "nope" })).isError).toBe(true);

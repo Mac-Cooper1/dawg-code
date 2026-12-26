@@ -25,8 +25,16 @@ export {
   stripLineNumberPrefixes,
   stripPrefixesWhereFound,
 } from "./line-prefixes.ts";
-export { resolveToolPath } from "./paths.ts";
+export { cleanToolPath, resolveToolPath } from "./paths.ts";
 export { type ScanOptions, type ScanResult, scanTextFile } from "./scan.ts";
+export {
+  newFileRefusal,
+  newFolderNote,
+  type ShortenedFolder,
+  searchPathHint,
+  shortenedFolder,
+  shortenedFolderSlip,
+} from "./shortened-folder.ts";
 export {
   describeRanges,
   type FileRecord,

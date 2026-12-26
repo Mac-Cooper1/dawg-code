@@ -243,6 +243,158 @@ describe("the tool executor", () => {
     );
   });
 
+  describe("a call the tool refuses before it runs (wrong paths)", () => {
+    const asks: PermissionDecision = {
+      behavior: "ask",
+      reason: { type: "mode", mode: "default" },
+      suggestions: [],
+    };
+
+    /** A tool that refuses input with `bad: true`, and counts what it was asked and what ran. */
+    function picky(seen: { refuse: unknown[]; ran: unknown[] }): AnyTool {
+      return {
+        ...tool("Picky", false, async (input) => {
+          seen.ran.push(input);
+          return { content: [{ type: "text", text: "ran" }] };
+        }),
+        refuse: async (input: Record<string, unknown>) => {
+          seen.refuse.push(input);
+          if (input.bad === "throw") throw new Error("the check broke");
+          return input.bad === true ? "Nothing was written. Did you mean b.txt?" : null;
+        },
+      };
+    }
+
+    it("fails the call with the tool's words, and asks nobody", async () => {
+      const seen = { refuse: [] as unknown[], ran: [] as unknown[] };
+      let decided = 0;
+      let asked = 0;
+      const r = await makeHost([picky(seen)], {
+        decide: () => {
+          decided++;
+          return asks;
+        },
+        answer: async () => {
+          asked++;
+          return { behavior: "allow", scope: "once" };
+        },
+      });
+      const failures: { error: string; isInterrupt: boolean; durationMs: number | null }[] = [];
+      r.host.postToolUseFailure = async (call) => {
+        failures.push({
+          error: call.error,
+          isInterrupt: call.isInterrupt,
+          durationMs: call.durationMs,
+        });
+      };
+      const [result] = await executeToolCalls(
+        [ready("Picky", "1", { bad: true })],
+        batch(),
+        r.host,
+      );
+      expect(result?.outcome).toBe("error");
+      expect(result?.result.content).toEqual([
+        { type: "text", text: "Error: Nothing was written. Did you mean b.txt?" },
+      ]);
+      expect(seen.ran).toEqual([]);
+      expect([decided, asked]).toEqual([0, 0]);
+      expect(failures).toEqual([
+        { error: "Nothing was written. Did you mean b.txt?", isInterrupt: false, durationMs: null },
+      ]);
+      // The tool never ran.
+      expect(result?.durationMs).toBeNull();
+      const finished = r.events.find((e) => e.event === "tool.finished");
+      expect(finished?.payload).toMatchObject({ toolCallId: "1", outcome: "error" });
+    });
+
+    it("goes on to the permission check when the tool has nothing against the call", async () => {
+      const seen = { refuse: [] as unknown[], ran: [] as unknown[] };
+      let asked = 0;
+      const r = await makeHost([picky(seen)], {
+        decide: () => asks,
+        answer: async () => {
+          asked++;
+          return { behavior: "allow", scope: "once" };
+        },
+      });
+      const [result] = await executeToolCalls(
+        [ready("Picky", "1", { bad: false })],
+        batch(),
+        r.host,
+      );
+      expect(result?.outcome).toBe("success");
+      expect(seen).toEqual({ refuse: [{ bad: false }], ran: [{ bad: false }] });
+      expect(asked).toBe(1);
+    });
+
+    it("takes a check that throws as nothing against the call", async () => {
+      const seen = { refuse: [] as unknown[], ran: [] as unknown[] };
+      const r = await makeHost([picky(seen)]);
+      const [result] = await executeToolCalls(
+        [ready("Picky", "1", { bad: "throw" })],
+        batch(),
+        r.host,
+      );
+      expect(result?.outcome).toBe("success");
+      expect(seen.ran).toEqual([{ bad: "throw" }]);
+    });
+
+    it("judges the input a PreToolUse hook gave the call", async () => {
+      const seen = { refuse: [] as unknown[], ran: [] as unknown[] };
+      const r = await makeHost([picky(seen)]);
+      r.host.preToolUse = async () => ({
+        decision: null,
+        reason: null,
+        updatedInput: { bad: false, from: "hook" },
+      });
+      const [result] = await executeToolCalls(
+        [ready("Picky", "1", { bad: true })],
+        batch(),
+        r.host,
+      );
+      expect(result?.outcome).toBe("success");
+      expect(seen).toEqual({
+        refuse: [{ bad: false, from: "hook" }],
+        ran: [{ bad: false, from: "hook" }],
+      });
+    });
+
+    it("leaves a hook's deny as it is, and is not asked about that call", async () => {
+      const seen = { refuse: [] as unknown[], ran: [] as unknown[] };
+      const r = await makeHost([picky(seen)]);
+      r.host.preToolUse = async () => ({
+        decision: "deny",
+        reason: "not today",
+        updatedInput: null,
+      });
+      const [result] = await executeToolCalls(
+        [ready("Picky", "1", { bad: true })],
+        batch(),
+        r.host,
+      );
+      expect(result?.outcome).toBe("denied");
+      expect(seen.refuse).toEqual([]);
+    });
+
+    it("runs an input the person's own answer set, without asking the tool again", async () => {
+      const seen = { refuse: [] as unknown[], ran: [] as unknown[] };
+      let decisions = 0;
+      const r = await makeHost([picky(seen)], {
+        // Asks about the model's input; allows the one the answer put in its place.
+        decide: () =>
+          ++decisions === 1 ? asks : { behavior: "allow", reason: { type: "not_needed" } },
+        answer: async () => ({ behavior: "allow", scope: "once", updatedInput: { bad: true } }),
+      });
+      const [result] = await executeToolCalls(
+        [ready("Picky", "1", { bad: false })],
+        batch(),
+        r.host,
+      );
+      expect(result?.outcome).toBe("success");
+      expect(seen).toEqual({ refuse: [{ bad: false }], ran: [{ bad: true }] });
+    });
+  });
+
   describe("an answer that changes the input (round 7 review)", () => {
     // A tool whose permission names its target, and rules that ask about "ask-*" targets only
     // once the first answer is in.
