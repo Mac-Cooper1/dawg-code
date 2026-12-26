@@ -1,0 +1,71 @@
+{
+  "what": "The full set with the project's text in the first note (DAWG_PROJECT_TEXT=note), on the bundled runtime, in two projects with different AGENTS.md files and one data folder. The first is from cold; the second comes after it in a new launch.",
+  "runs": [
+    {
+      "what": "Project A, nothing saved before.",
+      "first_message_sent_s_after_the_query_began": 2,
+      "first_thinking_s_after_sending": 454,
+      "first_word_s_after_sending": 459.2,
+      "turn_ended_s_after_sending": 459.6,
+      "first_request": {
+        "prompt": 9974,
+        "cached": 9497
+      },
+      "statuses": [
+        {
+          "s": 5,
+          "status": "idle: Reading its instructions, so the first reply comes sooner."
+        },
+        {
+          "s": 7.1,
+          "status": "working: Reading its instructions for the first time. Later chats start sooner."
+        },
+        {
+          "s": 430.5,
+          "status": "working: Working"
+        },
+        {
+          "s": 466.7,
+          "status": "idle"
+        }
+      ],
+      "start_saved": {
+        "tokens": 9508,
+        "mb": 522.6
+      },
+      "start_restored": null,
+      "reply": "Hi!"
+    },
+    {
+      "what": "Project B, with project A's saved start in the data folder.",
+      "first_message_sent_s_after_the_query_began": 2,
+      "first_thinking_s_after_sending": 29.3,
+      "first_word_s_after_sending": 34.3,
+      "turn_ended_s_after_sending": 34.7,
+      "first_request": {
+        "prompt": 9971,
+        "cached": 9497
+      },
+      "statuses": [
+        {
+          "s": 7,
+          "status": "working: Working"
+        },
+        {
+          "s": 41.7,
+          "status": "idle"
+        }
+      ],
+      "start_saved": {
+        "tokens": 9508,
+        "mb": 522.6
+      },
+      "start_restored": {
+        "tokens": 9508,
+        "mb": 522.6,
+        "ms": 258
+      },
+      "reply": "Hi!"
+    }
+  ]
+}

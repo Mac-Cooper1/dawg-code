@@ -1,0 +1,75 @@
+{
+  "what": "A new session through the SDK with qwen3.5-4b-q4 and the lean set on the bundled runtime, with nothing saved before. The first message is sent some time after the query began; the session opens about four seconds in. Times in 'statuses' are from the query's beginning.",
+  "runs": [
+    {
+      "what": "First message 120 s after the query began: the turn joins the early read.",
+      "first_message_sent_s_after_the_query_began": 120,
+      "first_thinking_s_after_sending": 115.1,
+      "first_word_s_after_sending": 121.8,
+      "turn_ended_s_after_sending": 122.2,
+      "first_request": {
+        "prompt": 5482,
+        "cached": 5284
+      },
+      "statuses": [
+        {
+          "s": 4.2,
+          "status": "idle: Reading its instructions, so the first reply comes sooner."
+        },
+        {
+          "s": 124.2,
+          "status": "working: Reading its instructions for the first time. Later chats start sooner."
+        },
+        {
+          "s": 228.1,
+          "status": "working: Working"
+        },
+        {
+          "s": 246.4,
+          "status": "idle"
+        }
+      ],
+      "start_saved": {
+        "tokens": 5295,
+        "mb": 384.4
+      },
+      "start_restored": null,
+      "reply": "Hi!"
+    },
+    {
+      "what": "First message 280 s after the query began: the early read is over.",
+      "first_message_sent_s_after_the_query_began": 280,
+      "first_thinking_s_after_sending": 11.3,
+      "first_word_s_after_sending": 17.9,
+      "turn_ended_s_after_sending": 18.4,
+      "first_request": {
+        "prompt": 5482,
+        "cached": 5284
+      },
+      "statuses": [
+        {
+          "s": 4.3,
+          "status": "idle: Reading its instructions, so the first reply comes sooner."
+        },
+        {
+          "s": 228.7,
+          "status": "idle"
+        },
+        {
+          "s": 284.3,
+          "status": "working: Working"
+        },
+        {
+          "s": 302.7,
+          "status": "idle"
+        }
+      ],
+      "start_saved": {
+        "tokens": 5295,
+        "mb": 384.4
+      },
+      "start_restored": null,
+      "reply": "Hi!"
+    }
+  ]
+}

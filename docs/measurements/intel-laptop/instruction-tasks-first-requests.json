@@ -1,0 +1,92 @@
+{
+  "what": "The three instruction-file tasks with qwen3.5-4b-q4 and the lean set, in the order they ran, each placement on its own launch of the server: each task's first request with the tokens the server took from its cache, and the checkpoints it erased, from its log. The lean set's start is 5284 tokens without a project's text.",
+  "in_the_system_message": [
+    {
+      "task": "change-group-limit",
+      "result": "pass",
+      "requests": 8,
+      "first_token_s": 306,
+      "first_request": {
+        "prompt_tokens": 5757,
+        "from_the_cache": 0
+      },
+      "checkpoints_the_server_erased": []
+    },
+    {
+      "task": "write-up-recipe",
+      "result": "fail",
+      "requests": 9,
+      "first_token_s": 31.3,
+      "first_request": {
+        "prompt_tokens": 5777,
+        "from_the_cache": 5241
+      },
+      "checkpoints_the_server_erased": [
+        {
+          "during_request": 9,
+          "checkpoint_at_token": 5241
+        }
+      ]
+    },
+    {
+      "task": "list-tools-out",
+      "result": "pass",
+      "requests": 6,
+      "first_token_s": 301.2,
+      "first_request": {
+        "prompt_tokens": 5773,
+        "from_the_cache": 0
+      },
+      "checkpoints_the_server_erased": [
+        {
+          "during_request": 6,
+          "checkpoint_at_token": 5257
+        }
+      ]
+    }
+  ],
+  "in_the_first_note": [
+    {
+      "task": "change-group-limit",
+      "result": "pass",
+      "requests": 7,
+      "first_token_s": 325.6,
+      "first_request": {
+        "prompt_tokens": 5803,
+        "from_the_cache": 0
+      },
+      "checkpoints_the_server_erased": []
+    },
+    {
+      "task": "write-up-recipe",
+      "result": "fail",
+      "requests": 7,
+      "first_token_s": 43.4,
+      "first_request": {
+        "prompt_tokens": 5828,
+        "from_the_cache": 5284
+      },
+      "checkpoints_the_server_erased": []
+    },
+    {
+      "task": "list-tools-out",
+      "result": "pass",
+      "requests": 8,
+      "first_token_s": 30.9,
+      "first_request": {
+        "prompt_tokens": 5820,
+        "from_the_cache": 5284
+      },
+      "checkpoints_the_server_erased": [
+        {
+          "during_request": 6,
+          "checkpoint_at_token": 5284
+        },
+        {
+          "during_request": 7,
+          "checkpoint_at_token": 5685
+        }
+      ]
+    }
+  ]
+}

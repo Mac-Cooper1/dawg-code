@@ -1,0 +1,262 @@
+{
+  "what": "One launch of the bundled llama-server (b12359) with qwen3.5-4b-q4 and the lean set, driven through `dawg acp`: a first chat, then a new chat in another folder, on the one conversation slot. 'requests' are the prompt tokens the server read for each request, in order, with the time that took.",
+  "runs": [
+    {
+      "what": "Before the change. First chat: five small files written and read back. Then a new chat, then the first chat again.",
+      "steps": [
+        {
+          "step": "new A",
+          "seconds": 0.5
+        },
+        {
+          "step": "prompt A (long first chat)",
+          "seconds": 192
+        },
+        {
+          "step": "new B",
+          "seconds": 0.3
+        },
+        {
+          "step": "prompt B (new chat after it)",
+          "seconds": 35.4
+        },
+        {
+          "step": "prompt A (back to the first chat)",
+          "seconds": 65.6
+        }
+      ],
+      "saved_start_restores": [
+        {
+          "tokens": 5295,
+          "mb": 384.4,
+          "ms": 261
+        }
+      ],
+      "checkpoints_restored_with_the_file": [3],
+      "checkpoints_the_server_erased_at_tokens": [],
+      "requests_on_the_conversation_slot": [
+        {
+          "tokens": 255,
+          "seconds": 15.7
+        },
+        {
+          "tokens": 57,
+          "seconds": 7.2
+        },
+        {
+          "tokens": 57,
+          "seconds": 7.5
+        },
+        {
+          "tokens": 57,
+          "seconds": 7.6
+        },
+        {
+          "tokens": 57,
+          "seconds": 7.8
+        },
+        {
+          "tokens": 57,
+          "seconds": 7.8
+        },
+        {
+          "tokens": 19,
+          "seconds": 2.1
+        },
+        {
+          "tokens": 19,
+          "seconds": 2.1
+        },
+        {
+          "tokens": 19,
+          "seconds": 2.1
+        },
+        {
+          "tokens": 19,
+          "seconds": 2
+        },
+        {
+          "tokens": 19,
+          "seconds": 2
+        },
+        {
+          "tokens": 199,
+          "seconds": 20.4
+        },
+        {
+          "tokens": 1003,
+          "seconds": 56.9
+        }
+      ]
+    },
+    {
+      "what": "Before the change. First chat: ten files of about 1,200 tokens read. Then a new chat.",
+      "steps": [
+        {
+          "step": "new A",
+          "seconds": 0.6
+        },
+        {
+          "step": "prompt A (long first chat with ten file reads)",
+          "seconds": 854.5
+        },
+        {
+          "step": "new B",
+          "seconds": 0.3
+        },
+        {
+          "step": "prompt B (new chat after it)",
+          "seconds": 275.7
+        }
+      ],
+      "saved_start_restores": [
+        {
+          "tokens": 5295,
+          "mb": 384.4,
+          "ms": 409
+        }
+      ],
+      "checkpoints_restored_with_the_file": [3],
+      "checkpoints_the_server_erased_at_tokens": [
+        4779, 5284, 6305, 6817, 7574, 8086, 8846, 9358, 10119, 10631, 11392, 11904, 12665, 13177
+      ],
+      "requests_on_the_conversation_slot": [
+        {
+          "tokens": 236,
+          "seconds": 23
+        },
+        {
+          "tokens": 1213,
+          "seconds": 63.5
+        },
+        {
+          "tokens": 1216,
+          "seconds": 62.3
+        },
+        {
+          "tokens": 1219,
+          "seconds": 64.9
+        },
+        {
+          "tokens": 1220,
+          "seconds": 65.4
+        },
+        {
+          "tokens": 1220,
+          "seconds": 67.8
+        },
+        {
+          "tokens": 1220,
+          "seconds": 69.1
+        },
+        {
+          "tokens": 1220,
+          "seconds": 71.6
+        },
+        {
+          "tokens": 1220,
+          "seconds": 72.7
+        },
+        {
+          "tokens": 1220,
+          "seconds": 72.5
+        },
+        {
+          "tokens": 1220,
+          "seconds": 72.8
+        },
+        {
+          "tokens": 5483,
+          "seconds": 261.5
+        }
+      ]
+    },
+    {
+      "what": "With the change. The same as the run before.",
+      "steps": [
+        {
+          "step": "new A",
+          "seconds": 0.4
+        },
+        {
+          "step": "prompt A (long first chat with ten file reads)",
+          "seconds": 793.3
+        },
+        {
+          "step": "new B",
+          "seconds": 0.3
+        },
+        {
+          "step": "prompt B (new chat after it)",
+          "seconds": 28.6
+        }
+      ],
+      "saved_start_restores": [
+        {
+          "tokens": 5295,
+          "mb": 384.4,
+          "ms": 210
+        },
+        {
+          "tokens": 5295,
+          "mb": 384.4,
+          "ms": 1629
+        }
+      ],
+      "checkpoints_restored_with_the_file": [3, 3],
+      "checkpoints_the_server_erased_at_tokens": [
+        4779, 5284, 6307, 6819, 7572, 8084, 8840, 9352, 10109, 10621, 11378, 11890, 12647, 13159
+      ],
+      "requests_on_the_conversation_slot": [
+        {
+          "tokens": 237,
+          "seconds": 16.1
+        },
+        {
+          "tokens": 1213,
+          "seconds": 57.4
+        },
+        {
+          "tokens": 1216,
+          "seconds": 59.1
+        },
+        {
+          "tokens": 1219,
+          "seconds": 60.6
+        },
+        {
+          "tokens": 1220,
+          "seconds": 62
+        },
+        {
+          "tokens": 1220,
+          "seconds": 63.3
+        },
+        {
+          "tokens": 1220,
+          "seconds": 66.1
+        },
+        {
+          "tokens": 1220,
+          "seconds": 66.8
+        },
+        {
+          "tokens": 1220,
+          "seconds": 68.7
+        },
+        {
+          "tokens": 1220,
+          "seconds": 70.8
+        },
+        {
+          "tokens": 1220,
+          "seconds": 72
+        },
+        {
+          "tokens": 200,
+          "seconds": 12.2
+        }
+      ]
+    }
+  ]
+}
