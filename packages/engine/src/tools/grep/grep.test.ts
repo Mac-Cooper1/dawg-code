@@ -318,14 +318,14 @@ describe("Grep file selection", () => {
     await tree({ "src/a.ts": "needle\n" });
     const short = `/${path.basename(root)}`;
     expect(text(await run({ pattern: "needle", path: short }))).toBe(
-      `The path ${short} does not exist. Did you mean the working directory, ${root}? Leave path out to search it.`,
+      `The path ${short} does not exist. The working directory is ${root}.\nCall Grep again without path to search it.`,
     );
     expect(text(await run({ pattern: "needle", path: `${short}/src` }))).toBe(
-      `The path ${short}/src does not exist. Did you mean ${root}/src?`,
+      `The path ${short}/src does not exist.\nCall Grep again with path "${root}/src".`,
     );
     // A folder made up for the project, whatever the project's own folder is called.
     expect(text(await run({ pattern: "needle", path: "/dawg-no-such-root" }))).toBe(
-      `The path /dawg-no-such-root does not exist. The working directory is ${root}. Leave path out to search it.`,
+      `The path /dawg-no-such-root does not exist. The working directory is ${root}.\nCall Grep again without path to search it.`,
     );
   });
 

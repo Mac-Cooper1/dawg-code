@@ -49,6 +49,7 @@ export async function cannotMakeFoldersMessage(
   filePath: string,
   rawInput: string,
   folders: Folders,
+  tool: string,
 ): Promise<string | null> {
   const code = errorCode(error);
   if (code === "EEXIST" || code === "ENOTDIR") {
@@ -62,7 +63,7 @@ export async function cannotMakeFoldersMessage(
   } else {
     return null;
   }
-  return said === null ? null : `${said}${await madeUpFolderHint(rawInput, folders)}`;
+  return said === null ? null : `${said}${await madeUpFolderHint(tool, rawInput, folders)}`;
 }
 
 /** The first folder on the way to `filePath` that is not there. */

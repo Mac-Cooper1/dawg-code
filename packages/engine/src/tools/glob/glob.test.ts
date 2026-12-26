@@ -148,20 +148,20 @@ describe("Glob", () => {
     await tree(["src/a.ts"]);
     const short = `/${path.basename(root)}`;
     expect(text(await run({ pattern: "**/*.ts", path: short }))).toBe(
-      `The directory ${short} does not exist. Did you mean the working directory, ${root}? Leave path out to search it.`,
+      `The directory ${short} does not exist. The working directory is ${root}.\nCall Glob again without path to search it.`,
     );
     expect(text(await run({ pattern: "*.ts", path: `${short}/src` }))).toBe(
-      `The directory ${short}/src does not exist. Did you mean ${root}/src?`,
+      `The directory ${short}/src does not exist.\nCall Glob again with path "${root}/src".`,
     );
     expect(text(await run({ pattern: "*.ts", path: "nowhere" }))).toBe(
       `The directory ${path.join(root, "nowhere")} does not exist.`,
     );
     // A folder made up for the project, whatever the project's own folder is called.
     expect(text(await run({ pattern: "*.ts", path: "/dawg-no-such-root" }))).toBe(
-      `The directory /dawg-no-such-root does not exist. The working directory is ${root}. Leave path out to search it.`,
+      `The directory /dawg-no-such-root does not exist. The working directory is ${root}.\nCall Glob again without path to search it.`,
     );
     expect(text(await run({ pattern: "*.ts", path: "/dawg-no-such-root/src" }))).toBe(
-      `The directory /dawg-no-such-root/src does not exist. Did you mean ${root}/src?`,
+      `The directory /dawg-no-such-root/src does not exist.\nCall Glob again with path "${root}/src".`,
     );
   });
 

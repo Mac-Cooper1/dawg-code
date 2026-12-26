@@ -6,6 +6,7 @@ import {
   readFile,
   rm,
   stat,
+  symlink,
   truncate,
   writeFile,
 } from "node:fs/promises";
@@ -381,7 +382,9 @@ describe("Edit: input mistakes", () => {
     const end = `${path.basename(path.dirname(dir))}/${path.basename(dir)}`;
     const refuse = (input: Partial<EditInput>) =>
       editTool.refuse?.({ file_path: "f.txt", old_string: "", new_string: "x", ...input }, ctx);
-    expect(await refuse({ file_path: `${end}/new.txt` })).toContain(`Did you mean ${dir}/new.txt?`);
+    expect(await refuse({ file_path: `${end}/new.txt` })).toContain(
+      `Call Edit again with file_path "${dir}/new.txt".`,
+    );
     // One repeated name alone is created as written, and the result says where it went.
     const name = path.basename(dir);
     const made = await edit(ctx, { file_path: `${name}/new.txt`, old_string: "", new_string: "x" });
@@ -403,6 +406,16 @@ describe("Edit: input mistakes", () => {
         "Did you mean <dir>/main.py?",
         "To create a new file, use Write.",
       ].join("\n"),
+    );
+  });
+
+  it("says which folder is missing when it cannot make the folders of a new file", async () => {
+    const { dir, ctx } = await setup();
+    await symlink(path.join(dir, "nowhere"), path.join(dir, "gone"));
+    const out = await edit(ctx, { file_path: "gone/a.txt", old_string: "", new_string: "x" });
+    expect(out.isError).toBe(true);
+    expect(text(out, dir)).toBe(
+      "Cannot create <dir>/gone/a.txt: the directory <dir>/gone does not exist and could not be made.",
     );
   });
 

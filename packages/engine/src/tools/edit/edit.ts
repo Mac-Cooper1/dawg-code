@@ -95,7 +95,7 @@ export const editTool: ToolDefinition<EditInput> = {
   async refuse(input, ctx) {
     if (input.old_string !== "" || input.file_path.trim() === "") return null;
     const probe = await probePath(resolveToolPath(input.file_path, ctx.cwd));
-    return probe.kind === "missing" ? newFileRefusal(input.file_path, ctx) : null;
+    return probe.kind === "missing" ? newFileRefusal("Edit", input.file_path, ctx) : null;
   },
   execute: executeEdit,
 };
@@ -246,7 +246,7 @@ async function createFile(
     // Phase 6, milestone 3: a dawg's through its sandbox.
     await makeParents(ctx, path.dirname(filePath));
   } catch (error) {
-    const said = await cannotMakeFoldersMessage(error, filePath, input.file_path, ctx);
+    const said = await cannotMakeFoldersMessage(error, filePath, input.file_path, ctx, "Edit");
     if (said !== null) return errorResult(said);
     throw error;
   }

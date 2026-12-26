@@ -104,7 +104,7 @@ export const globTool: ToolDefinition<GlobInput> = {
     const rootInfo = await stat(searchRoot).catch(() => null);
     if (!rootInfo) {
       // "/app" or "code/app" in /Users/kim/code/app: the working directory, written short.
-      const hint = await searchPathHint(input.path ?? "", ctx);
+      const hint = await searchPathHint("Glob", input.path ?? "", ctx);
       return errorOutput(`The directory ${searchRoot} does not exist.${hint}`);
     }
     if (!rootInfo.isDirectory()) return errorOutput(`${searchRoot} is not a directory.`);

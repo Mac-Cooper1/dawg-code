@@ -202,7 +202,7 @@ export function createGrepTool(options: GrepToolOptions = {}): ToolDefinition<Gr
       const info = await stat(searchPath).catch(() => null);
       if (!info) {
         // "/app" or "code/app" in /Users/kim/code/app: the working directory, written short.
-        const hint = await searchPathHint(input.path ?? "", ctx);
+        const hint = await searchPathHint("Grep", input.path ?? "", ctx);
         return errorOutput(`The path ${searchPath} does not exist.${hint}`);
       }
 

@@ -69,7 +69,7 @@ export const writeTool: ToolDefinition<WriteInput> = {
   async refuse(input, ctx) {
     if (input.file_path.trim() === "") return null;
     const probe = await probePath(resolveToolPath(input.file_path, ctx.cwd));
-    return probe.kind === "missing" ? newFileRefusal(input.file_path, ctx) : null;
+    return probe.kind === "missing" ? newFileRefusal("Write", input.file_path, ctx) : null;
   },
   execute: executeWrite,
 };
@@ -199,7 +199,7 @@ async function writePath(
       // Phase 6, milestone 3: a dawg's through its sandbox.
       await makeParents(ctx, parent);
     } catch (error) {
-      const said = await cannotMakeFoldersMessage(error, filePath, input.file_path, ctx);
+      const said = await cannotMakeFoldersMessage(error, filePath, input.file_path, ctx, "Write");
       if (said !== null) return errorResult(said);
       throw error;
     }

@@ -262,9 +262,20 @@ describe("Write", () => {
     );
   });
 
-  it("says which folder could not be made, and where the file was most likely meant to go", async () => {
-    // A folder outside the working directory that cannot be made: a made-up /workspace is the
-    // usual one, a folder inside one that cannot be written to stands in for it here.
+  it("says which folder is missing when the folders of a new file cannot be made", async () => {
+    // A link to nowhere: making the folder fails as it does for a folder at the root of the
+    // disk, which a test cannot try.
+    const { dir, ctx } = await setup();
+    await symlink(path.join(dir, "nowhere"), path.join(dir, "gone"));
+    const out = await writeTool.execute({ file_path: "gone/a.txt", content: "x" }, ctx);
+    expect(out.isError).toBe(true);
+    expect(text(out, dir)).toBe(
+      "Cannot create <dir>/gone/a.txt: the directory <dir>/gone does not exist and could not be made.",
+    );
+  });
+
+  it("answers a folder that may not be written to as before, with no guess", async () => {
+    // A real folder outside the working directory: the path was most likely meant as it stands.
     const { dir, ctx } = await setup();
     const project = path.join(dir, "project");
     await mkdir(path.join(project, "notes"), { recursive: true });
@@ -272,28 +283,11 @@ describe("Write", () => {
     await chmod(path.join(dir, "locked"), 0o555);
     const inside = { ...ctx, cwd: project, workingDirectories: [project] };
     const out = await writeTool.execute(
-      { file_path: path.join(dir, "locked/workspace/notes/a.txt"), content: "x" },
-      inside,
-    );
-    const top = await writeTool.execute(
-      { file_path: path.join(dir, "locked/workspace/a.txt"), content: "x" },
+      { file_path: path.join(dir, "locked/other/notes/a.txt"), content: "x" },
       inside,
     );
     await chmod(path.join(dir, "locked"), 0o755);
-    expect(out.isError).toBe(true);
-    expect(text(out, dir)).toBe(
-      [
-        "Permission denied: cannot write <dir>/locked/workspace/notes/a.txt.",
-        "Did you mean <dir>/project/notes/a.txt?",
-      ].join("\n"),
-    );
-    expect(text(top, dir)).toBe(
-      [
-        "Permission denied: cannot write <dir>/locked/workspace/a.txt.",
-        "The working directory is <dir>/project.",
-      ].join("\n"),
-    );
-    expect(await readdir(path.join(dir, "locked"))).toEqual([]);
+    expect(text(out, dir)).toBe("Permission denied: cannot write <dir>/locked/other/notes/a.txt.");
   });
 
   it("reports the resolved path as an edit for permission checks", async () => {
@@ -316,17 +310,16 @@ describe("Write's refusal of a path that repeats the working directory", () => {
     await mkdir(path.join(dir, "notes"));
     expect(await refuse(ctx, `${end(dir)}/notes/pace.py`)).toBe(
       [
-        `Nothing was written. "${end(dir)}/notes/pace.py" begins with the end of the working directory's own path, and a relative path already starts in the working directory, so it names folders that do not exist.`,
-        `Did you mean ${dir}/notes/pace.py?`,
-        "To create those folders after all, give the full absolute path.",
+        `Nothing was written: wrong path. A relative path already starts in the working directory, ${dir}, and this one repeats the end of it.`,
+        `Call Write again with file_path "${dir}/notes/pace.py".`,
       ].join("\n"),
     );
     // The path with only its first "/" left off, and the absolute form of the same slip.
     expect(await refuse(ctx, `${dir.slice(1)}/answer.txt`)).toContain(
-      `Did you mean ${dir}/answer.txt?`,
+      `Call Write again with file_path "${dir}/answer.txt".`,
     );
     expect(await refuse(ctx, `/${path.basename(dir)}/notes/pace.py`)).toContain(
-      `Did you mean ${dir}/notes/pace.py?`,
+      `Call Write again with file_path "${dir}/notes/pace.py".`,
     );
     expect(await readdir(dir)).toEqual(["notes"]);
   });
@@ -339,7 +332,7 @@ describe("Write's refusal of a path that repeats the working directory", () => {
     // One repeated name with nothing to say it is a slip: a folder named after its project.
     expect(await refuse(ctx, `${path.basename(dir)}/__init__.py`)).toBeNull();
     // A path that is only the working directory's end names no file.
-    expect(await refuse(ctx, end(dir))).toContain("and nothing more");
+    expect(await refuse(ctx, end(dir))).toContain("names the working directory itself");
     // A nested folder that exists is a place like any other, and so is a file in it.
     await mkdir(path.join(dir, end(dir)), { recursive: true });
     expect(await refuse(ctx, `${end(dir)}/new.txt`)).toBeNull();

@@ -350,9 +350,8 @@ describe("the tool executor", () => {
       expect(result?.outcome).toBe("error");
       expect((result?.result.content[0] as { text: string } | undefined)?.text).toBe(
         [
-          `Error: Nothing was written. "${end}/notes/a.txt" begins with the end of the working directory's own path, and a relative path already starts in the working directory, so it names folders that do not exist.`,
-          `Did you mean ${cwd}/notes/a.txt?`,
-          "To create those folders after all, give the full absolute path.",
+          `Error: Nothing was written: wrong path. A relative path already starts in the working directory, ${cwd}, and this one repeats the end of it.`,
+          `Call Write again with file_path "${cwd}/notes/a.txt".`,
         ].join("\n"),
       );
       expect(await readdir(cwd)).toEqual([]);

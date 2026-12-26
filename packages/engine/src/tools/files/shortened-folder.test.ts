@@ -123,6 +123,9 @@ describe("shortenedFolder", () => {
 
   it("leaves a path inside an added working directory alone", () => {
     expect(shortenedFolder("/srv/code/app/a.ts", cwd, [cwd, "/srv/code/app"])).toBeNull();
+    // The root as a working directory holds every absolute path, and has no end to repeat.
+    expect(shortenedFolders("/app/src/main.ts", cwd, [cwd, "/"])).toEqual([]);
+    expect(shortenedFolders("app/src/main.ts", "/")).toEqual([]);
   });
 
   it("knows the end of an added working directory, and where a relative path starts", () => {
@@ -238,82 +241,103 @@ describe("a shortened working directory on disk", () => {
     const folders = { cwd, workingDirectories: [cwd] };
     expect(shortenedFolder("/tmp/notes.txt", cwd)).not.toBeNull();
     expect(await shortenedFolderSlip("/tmp/notes.txt", folders)).toBeNull();
-    expect(await newFileRefusal("/tmp/notes.txt", folders)).toBeNull();
+    expect(await newFileRefusal("Write", "/tmp/notes.txt", folders)).toBeNull();
   });
 
   describe("newFileRefusal", () => {
     it("refuses a relative path that repeats two folders or more, and names the path meant", async () => {
       const { cwd, folders } = await project();
-      expect(await newFileRefusal("code/app/src/new.ts", folders)).toBe(
+      expect(await newFileRefusal("Write", "code/app/src/new.ts", folders)).toBe(
         [
-          'Nothing was written. "code/app/src/new.ts" begins with the end of the working directory\'s own path, and a relative path already starts in the working directory, so it names folders that do not exist.',
-          `Did you mean ${cwd}/src/new.ts?`,
-          "To create those folders after all, give the full absolute path.",
+          `Nothing was written: wrong path. A relative path already starts in the working directory, ${cwd}, and this one repeats the end of it.`,
+          `Call Write again with file_path "${cwd}/src/new.ts".`,
         ].join("\n"),
       );
       // A new file at the top of the working directory, and one in a folder that is new too.
-      expect(await newFileRefusal("code/app/notes.txt", folders)).toContain(
-        `Did you mean ${cwd}/notes.txt?`,
+      expect(await newFileRefusal("Write", "code/app/notes.txt", folders)).toContain(
+        `Call Write again with file_path "${cwd}/notes.txt".`,
       );
-      expect(await newFileRefusal("code/app/fresh/a.ts", folders)).toContain(
-        `Did you mean ${cwd}/fresh/a.ts?`,
+      expect(await newFileRefusal("Write", "code/app/fresh/a.ts", folders)).toContain(
+        `Call Write again with file_path "${cwd}/fresh/a.ts".`,
       );
     });
 
-    it("spells out one path in the working directory: the one that was most likely meant", async () => {
-      // A small model copies a path it is shown, so the nested folders are described, not written.
+    it("ends with what to call, and spells out no other file in the working directory", async () => {
+      // A small model copies a path it is shown, so the nested folders are described, not written;
+      // and of the wordings tried on one, it followed the one that names tool, parameter and path.
       const { cwd, unique, folders } = await project();
       for (const input of ["code/app/src/new.ts", `/${unique}/code/app/src/new.ts`]) {
-        const message = (await newFileRefusal(input, folders)) ?? "";
-        expect(message.split(cwd)).toHaveLength(2);
-        expect(message).toContain(`Did you mean ${cwd}/src/new.ts?`);
+        for (const tool of ["Write", "Edit"]) {
+          const message = (await newFileRefusal(tool, input, folders)) ?? "";
+          expect(message.split("\n").at(-1)).toBe(
+            `Call ${tool} again with file_path "${cwd}/src/new.ts".`,
+          );
+          expect(message.split(`${cwd}/`)).toHaveLength(2);
+          expect(message).not.toContain(`${cwd}/code`);
+        }
       }
     });
 
     it("goes on for the full absolute path, and once the path's first folder is there", async () => {
       const { cwd, folders } = await project();
-      expect(await newFileRefusal(path.join(cwd, "code/app/src/new.ts"), folders)).toBeNull();
+      expect(
+        await newFileRefusal("Write", path.join(cwd, "code/app/src/new.ts"), folders),
+      ).toBeNull();
       // A project that has a folder named as the first repeated one: src/app/… in …/src/app.
       await mkdir(path.join(cwd, "code"));
-      expect(await newFileRefusal("code/app/src/new.ts", folders)).toBeNull();
-      expect(await newFileRefusal("code/app/page.tsx", folders)).toBeNull();
+      expect(await newFileRefusal("Write", "code/app/src/new.ts", folders)).toBeNull();
+      expect(await newFileRefusal("Write", "code/app/page.tsx", folders)).toBeNull();
     });
 
     it("refuses one repeated folder only when the rest leads into a folder that is there", async () => {
       const { cwd, folders } = await project();
       // app/src/… where src/ exists: the project's name put in front of a path inside it.
-      expect(await newFileRefusal("app/src/new.ts", folders)).toContain(
-        `Did you mean ${cwd}/src/new.ts?`,
+      expect(await newFileRefusal("Write", "app/src/new.ts", folders)).toContain(
+        `Call Write again with file_path "${cwd}/src/new.ts".`,
       );
       // A package named after its project is an ordinary thing to create.
-      expect(await newFileRefusal("app/__init__.py", folders)).toBeNull();
-      expect(await newFileRefusal("app/core/models.py", folders)).toBeNull();
+      expect(await newFileRefusal("Write", "app/__init__.py", folders)).toBeNull();
+      expect(await newFileRefusal("Write", "app/core/models.py", folders)).toBeNull();
       // LICENSE is a file, not a folder the rest leads into.
       await writeFile(path.join(cwd, "LICENSE"), "MIT\n");
-      expect(await newFileRefusal("app/LICENSE/x", folders)).toBeNull();
+      expect(await newFileRefusal("Write", "app/LICENSE/x", folders)).toBeNull();
+    });
+
+    it("leaves a path whose first name is a file to the usual answer", async () => {
+      // "code" is a file here: the path cannot be made, and Write says so in its own words.
+      const { cwd, folders } = await project();
+      await writeFile(path.join(cwd, "code"), "not a folder\n");
+      expect(await shortenedFolderSlip("code/app/src/new.ts", folders)).toBeNull();
+      expect(await newFileRefusal("Write", "code/app/src/new.ts", folders)).toBeNull();
     });
 
     it("refuses an absolute path that starts in a folder that does not exist", async () => {
       const { cwd, unique, folders } = await project();
       const input = `/${unique}/code/app/pkg/new.py`;
-      expect(await newFileRefusal(input, folders)).toBe(
+      expect(await newFileRefusal("Write", input, folders)).toBe(
         [
-          `Nothing was written. /${unique} does not exist: "${input}" begins with the end of the working directory's own path, with the start of it left off.`,
-          `Did you mean ${cwd}/pkg/new.py?`,
+          `Nothing was written: wrong path. There is no /${unique} here; the working directory is ${cwd}.`,
+          `Call Write again with file_path "${cwd}/pkg/new.py".`,
         ].join("\n"),
       );
     });
 
     it("refuses a path that is the working directory's end and nothing more", async () => {
       const { cwd, unique, folders } = await project();
-      expect(await newFileRefusal("code/app", folders)).toBe(
-        `Nothing was written. "code/app" is the end of the working directory's own path and nothing more, so it most likely means that directory itself, ${cwd}, not a file. Give the path of a file in it.`,
+      expect(await newFileRefusal("Write", "code/app", folders)).toBe(
+        [
+          `Nothing was written: wrong path. "code/app" names the working directory itself, ${cwd}, not a file.`,
+          "Call Write again with the path of a file in it.",
+        ].join("\n"),
       );
-      expect(await newFileRefusal(`/${unique}/code/app`, folders)).toContain(
-        "and nothing more, so it most likely means that directory itself",
+      expect(await newFileRefusal("Edit", `/${unique}/code/app`, folders)).toBe(
+        [
+          `Nothing was written: wrong path. "/${unique}/code/app" names the working directory itself, ${cwd}, not a file.`,
+          "Call Edit again with the path of a file in it.",
+        ].join("\n"),
       );
       // One name alone is a file called as its folder is.
-      expect(await newFileRefusal("app", folders)).toBeNull();
+      expect(await newFileRefusal("Write", "app", folders)).toBeNull();
     });
 
     it("says which working directory it means when that is an added one", async () => {
@@ -322,18 +346,17 @@ describe("a shortened working directory on disk", () => {
       const added = path.join(top, "shared", "lib");
       await mkdir(added, { recursive: true });
       const both = { cwd: folders.cwd, workingDirectories: [cwd, added] };
-      expect(await newFileRefusal("shared/lib/a.ts", both)).toBe(
+      expect(await newFileRefusal("Write", "shared/lib/a.ts", both)).toBe(
         [
-          `Nothing was written. "shared/lib/a.ts" begins with the end of the path of the working directory ${added}, but a relative path starts in ${cwd}, so it names folders that do not exist.`,
-          `Did you mean ${added}/a.ts?`,
-          "To create those folders after all, give the full absolute path.",
+          `Nothing was written: wrong path. A relative path starts in ${cwd}, and this one begins with the end of the working directory ${added}.`,
+          `Call Write again with file_path "${added}/a.ts".`,
         ].join("\n"),
       );
       const short = `/${path.basename(top)}/shared/lib/a.ts`;
-      expect(await newFileRefusal(short, both)).toBe(
+      expect(await newFileRefusal("Write", short, both)).toBe(
         [
-          `Nothing was written. /${path.basename(top)} does not exist: "${short}" begins with the end of the path of the working directory ${added}, with the start of it left off.`,
-          `Did you mean ${added}/a.ts?`,
+          `Nothing was written: wrong path. There is no /${path.basename(top)} here; a working directory is ${added}.`,
+          `Call Write again with file_path "${added}/a.ts".`,
         ].join("\n"),
       );
     });
@@ -344,28 +367,28 @@ describe("a shortened working directory on disk", () => {
       await mkdir(path.join(first, "docs"), { recursive: true });
       await mkdir(path.join(second, "lib"), { recursive: true });
       const both = { cwd: first, workingDirectories: [first, second] };
-      expect(await newFileRefusal("app/lib/x.ts", both)).toContain(
-        `Did you mean ${second}/lib/x.ts?`,
+      expect(await newFileRefusal("Write", "app/lib/x.ts", both)).toContain(
+        `Call Write again with file_path "${second}/lib/x.ts".`,
       );
-      expect(await newFileRefusal("app/docs/x.md", both)).toContain(
-        `Did you mean ${first}/docs/x.md?`,
+      expect(await newFileRefusal("Write", "app/docs/x.md", both)).toContain(
+        `Call Write again with file_path "${first}/docs/x.md".`,
       );
       // Neither has it: created as written (one repeated name with nothing to say it is a slip).
-      expect(await newFileRefusal("app/other/x.ts", both)).toBeNull();
+      expect(await newFileRefusal("Write", "app/other/x.ts", both)).toBeNull();
     });
 
     it("has nothing against ordinary paths", async () => {
       const { cwd, folders } = await project();
-      expect(await newFileRefusal("src/new.ts", folders)).toBeNull();
-      expect(await newFileRefusal("new.ts", folders)).toBeNull();
-      expect(await newFileRefusal(path.join(cwd, "src", "new.ts"), folders)).toBeNull();
-      expect(await newFileRefusal("../elsewhere/new.ts", folders)).toBeNull();
+      expect(await newFileRefusal("Write", "src/new.ts", folders)).toBeNull();
+      expect(await newFileRefusal("Write", "new.ts", folders)).toBeNull();
+      expect(await newFileRefusal("Write", path.join(cwd, "src", "new.ts"), folders)).toBeNull();
+      expect(await newFileRefusal("Write", "../elsewhere/new.ts", folders)).toBeNull();
     });
 
     it("shows the path without the quotes or backticks it came in", async () => {
       const { folders } = await project();
-      expect(await newFileRefusal(" `code/app/src/new.ts` ", folders)).toContain(
-        'Nothing was written. "code/app/src/new.ts" begins',
+      expect(await newFileRefusal("Write", " `code/app` ", folders)).toContain(
+        'Nothing was written: wrong path. "code/app" names',
       );
     });
   });
@@ -374,7 +397,7 @@ describe("a shortened working directory on disk", () => {
     it("says that a file went into a new folder that repeats the working directory's end", async () => {
       const { cwd, folders } = await project();
       // One repeated name with nothing to say it is a slip: created as written, with a note.
-      expect(await newFileRefusal("app/__init__.py", folders)).toBeNull();
+      expect(await newFileRefusal("Write", "app/__init__.py", folders)).toBeNull();
       expect(newFolderNote(await repeatedFolderToBe("app/__init__.py", folders), folders)).toBe(
         `Note: ${cwd}/app is a new folder, and it repeats the end of the working directory's own path. If you meant ${cwd}/__init__.py, write the file there and delete this one.`,
       );
@@ -411,86 +434,118 @@ describe("a shortened working directory on disk", () => {
     it("offers the ending of the path that leads into a folder the working directory has", async () => {
       const { cwd, unique, folders } = await project();
       // A folder the model made up for the project, whatever the project's own folder is called.
-      expect(await madeUpFolderHint("/workspace/src/new.ts", folders)).toBe(
-        `\nDid you mean ${cwd}/src/new.ts?`,
+      expect(await madeUpFolderHint("Write", "/dawg-no-such-root/src/new.ts", folders)).toBe(
+        `\nCall Write again with file_path "${cwd}/src/new.ts".`,
       );
-      expect(await madeUpFolderHint("/home/someone/project/pkg/deep/new.py", folders)).toBe(
-        `\nDid you mean ${cwd}/pkg/deep/new.py?`,
-      );
+      expect(
+        await madeUpFolderHint("Write", "/dawg-no-such-root/x/project/pkg/deep/new.py", folders),
+      ).toBe(`\nCall Write again with file_path "${cwd}/pkg/deep/new.py".`);
       // The working directory's own end: that reading, also for a file at its top.
-      expect(await madeUpFolderHint(`/${unique}/code/app/new.ts`, folders)).toBe(
-        `\nDid you mean ${cwd}/new.ts?`,
+      expect(await madeUpFolderHint("Write", `/${unique}/code/app/new.ts`, folders)).toBe(
+        `\nCall Write again with file_path "${cwd}/new.ts".`,
+      );
+    });
+
+    it("takes the whole path first: a path in the working directory with a / too many", async () => {
+      // A folder name no machine has at its root, in the project twice over.
+      const { cwd, folders } = await project();
+      await mkdir(path.join(cwd, "dawg-only-here", "engine", "src"), { recursive: true });
+      expect(await madeUpFolderHint("Write", "/dawg-only-here/engine/src/new.ts", folders)).toBe(
+        `\nCall Write again with file_path "${cwd}/dawg-only-here/engine/src/new.ts".`,
+      );
+      expect(await madeUpFolderHint("Write", "/dawg-only-here/new.ts", folders)).toBe(
+        `\nCall Write again with file_path "${cwd}/dawg-only-here/new.ts".`,
       );
     });
 
     it("names the working directory when nothing says where the file was meant to go", async () => {
       const { cwd, folders } = await project();
-      expect(await madeUpFolderHint("/workspace/new.ts", folders)).toBe(
+      expect(await madeUpFolderHint("Write", "/dawg-no-such-root/new.ts", folders)).toBe(
         `\nThe working directory is ${cwd}.`,
       );
-      expect(await madeUpFolderHint("/workspace/fresh/new.ts", folders)).toBe(
+      expect(await madeUpFolderHint("Write", "/dawg-no-such-root/fresh/new.ts", folders)).toBe(
         `\nThe working directory is ${cwd}.`,
       );
     });
 
-    it("says nothing for a relative path, or one inside a working directory", async () => {
+    it("says nothing for a relative path, one inside a working directory, or a real folder elsewhere", async () => {
       const { cwd, folders } = await project();
-      expect(await madeUpFolderHint("fresh/src/new.ts", folders)).toBe("");
-      expect(await madeUpFolderHint(path.join(cwd, "fresh/src/new.ts"), folders)).toBe("");
-      expect(await madeUpFolderHint("/workspace/../src/new.ts", folders)).toBe("");
+      expect(await madeUpFolderHint("Write", "fresh/src/new.ts", folders)).toBe("");
+      expect(await madeUpFolderHint("Write", path.join(cwd, "fresh/src/new.ts"), folders)).toBe("");
+      expect(await madeUpFolderHint("Write", "/dawg-no-such-root/../src/new.ts", folders)).toBe("");
+      // /tmp is there: a path into it was most likely meant as it stands.
+      expect(await madeUpFolderHint("Write", "/tmp/dawg-no-such-folder/src/new.ts", folders)).toBe(
+        "",
+      );
+      // The root as a working directory holds every path.
+      const all = { cwd, workingDirectories: [cwd, "/"] };
+      expect(await madeUpFolderHint("Write", "/dawg-no-such-root/src/new.ts", all)).toBe("");
     });
   });
 
   describe("searchPathHint", () => {
     it("names the working directory for a path that is only its end", async () => {
       const { cwd, unique, folders } = await project();
-      const hint = ` Did you mean the working directory, ${cwd}? Leave path out to search it.`;
-      expect(await searchPathHint(`/${unique}/code/app`, folders)).toBe(hint);
-      expect(await searchPathHint("/app", folders)).toBe(hint);
-      expect(await searchPathHint("code/app", folders)).toBe(hint);
+      const hint = ` The working directory is ${cwd}.\nCall Grep again without path to search it.`;
+      expect(await searchPathHint("Grep", `/${unique}/code/app`, folders)).toBe(hint);
+      expect(await searchPathHint("Grep", "/app", folders)).toBe(hint);
+      expect(await searchPathHint("Grep", "code/app", folders)).toBe(hint);
     });
 
     it("names the folder inside it when that is there", async () => {
       const { cwd, folders } = await project();
-      expect(await searchPathHint("/app/src", folders)).toBe(` Did you mean ${cwd}/src?`);
-      expect(await searchPathHint("code/app/src/main.ts", folders)).toBe(
-        ` Did you mean ${cwd}/src/main.ts?`,
+      expect(await searchPathHint("Grep", "/app/src", folders)).toBe(
+        `\nCall Grep again with path "${cwd}/src".`,
       );
-      expect(await searchPathHint("/app/nowhere", folders)).toBe("");
+      expect(await searchPathHint("Grep", "code/app/src/main.ts", folders)).toBe(
+        `\nCall Grep again with path "${cwd}/src/main.ts".`,
+      );
+      // The working directory's end, and then something that is not in it.
+      expect(await searchPathHint("Grep", "/app/nowhere", folders)).toBe(
+        ` The working directory is ${cwd}.`,
+      );
     });
 
     it("names the working directory for a folder that was made up for the project", async () => {
       // An absolute path whose first folder does not exist at all, whatever the project is called.
       const { cwd, folders } = await project();
-      expect(await searchPathHint("/dawg-no-such-root", folders)).toBe(
-        ` The working directory is ${cwd}. Leave path out to search it.`,
+      expect(await searchPathHint("Grep", "/dawg-no-such-root", folders)).toBe(
+        ` The working directory is ${cwd}.\nCall Grep again without path to search it.`,
       );
-      expect(await searchPathHint("/dawg-no-such-root/src", folders)).toBe(
-        ` Did you mean ${cwd}/src?`,
+      expect(await searchPathHint("Grep", "/dawg-no-such-root/src", folders)).toBe(
+        `\nCall Grep again with path "${cwd}/src".`,
       );
-      expect(await searchPathHint("/dawg-no-such-root/x/src/main.ts", folders)).toBe(
-        ` Did you mean ${cwd}/src/main.ts?`,
+      expect(await searchPathHint("Grep", "/dawg-no-such-root/x/src/main.ts", folders)).toBe(
+        `\nCall Grep again with path "${cwd}/src/main.ts".`,
+      );
+      // A folder of the project with a / too many: the whole path, before any ending of it.
+      await mkdir(path.join(cwd, "dawg-only-here", "src"), { recursive: true });
+      expect(await searchPathHint("Grep", "/dawg-only-here", folders)).toBe(
+        `\nCall Grep again with path "${cwd}/dawg-only-here".`,
+      );
+      expect(await searchPathHint("Grep", "/dawg-only-here/src", folders)).toBe(
+        `\nCall Grep again with path "${cwd}/dawg-only-here/src".`,
       );
     });
 
     it("says nothing for any other path", async () => {
       const { cwd, folders } = await project();
-      expect(await searchPathHint("nowhere", folders)).toBe("");
-      expect(await searchPathHint("", folders)).toBe("");
+      expect(await searchPathHint("Grep", "nowhere", folders)).toBe("");
+      expect(await searchPathHint("Grep", "", folders)).toBe("");
       // A real folder elsewhere, a missing folder in one, and a missing folder in the project.
-      expect(await searchPathHint("/tmp", folders)).toBe("");
-      expect(await searchPathHint("/tmp/dawg-no-such-folder/src", folders)).toBe("");
-      expect(await searchPathHint(path.join(cwd, "nowhere"), folders)).toBe("");
+      expect(await searchPathHint("Grep", "/tmp", folders)).toBe("");
+      expect(await searchPathHint("Grep", "/tmp/dawg-no-such-folder/src", folders)).toBe("");
+      expect(await searchPathHint("Grep", path.join(cwd, "nowhere"), folders)).toBe("");
     });
 
     it("names an added working directory", async () => {
       const { cwd, folders } = await project();
       const both = { cwd, workingDirectories: [cwd, "/srv/shared/lib"] };
-      expect(await searchPathHint("/lib", both)).toBe(
-        " Did you mean the working directory /srv/shared/lib?",
+      expect(await searchPathHint("Grep", "/lib", both)).toBe(
+        ' A working directory is /srv/shared/lib.\nCall Grep again with path "/srv/shared/lib".',
       );
       // Without that directory the name means nothing here ("shared" is no folder at the root).
-      expect(await searchPathHint("shared/lib", folders)).toBe("");
+      expect(await searchPathHint("Grep", "shared/lib", folders)).toBe("");
     });
 
     it("looks in every working directory with that end for the folder", async () => {
@@ -499,7 +554,9 @@ describe("a shortened working directory on disk", () => {
       await mkdir(first);
       await mkdir(path.join(second, "lib"), { recursive: true });
       const both = { cwd: first, workingDirectories: [first, second] };
-      expect(await searchPathHint("/app/lib", both)).toBe(` Did you mean ${second}/lib?`);
+      expect(await searchPathHint("Grep", "/app/lib", both)).toBe(
+        `\nCall Grep again with path "${second}/lib".`,
+      );
     });
   });
 });
