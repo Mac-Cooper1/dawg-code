@@ -5,7 +5,9 @@ import {
   type ModelRequest,
   type ModelStreamEvent,
 } from "../contracts/model.ts";
-import { SlotScheduler, scheduledClient } from "./slots.ts";
+import { FakeClock } from "./__fixtures__/clock.ts";
+import { type BackgroundBehaviour, BackgroundGate, Drafts } from "./gate.ts";
+import { type SlotLease, SlotScheduler, scheduledClient } from "./slots.ts";
 
 /** Lets pending promise callbacks run. */
 const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
@@ -109,6 +111,80 @@ describe("SlotScheduler", () => {
     b.release();
     expect(scheduler.inUse).toBe(0);
     expect(() => new SlotScheduler([])).toThrow();
+  });
+});
+
+describe("a holder that gives way", () => {
+  it("is told each time another owner's request has to wait, and keeps its slot until it gives it back", async () => {
+    const scheduler = new SlotScheduler([0, 1]);
+    let told = 0;
+    const early = await scheduler.acquire({ owner: "early", giveWay: () => (told += 1) });
+    // A free slot is taken, and its own session's request only waits.
+    const other = await scheduler.acquire({ owner: "other" });
+    expect([told, scheduler.wanted]).toEqual([0, false]);
+    const own = scheduler.acquire({ owner: "early" });
+    expect(told).toBe(0);
+    const second = scheduler.acquire({ owner: "second" });
+    expect(told).toBe(1);
+    const third = scheduler.acquire({ owner: "third" });
+    expect(told).toBe(2);
+    expect([scheduler.wanted, scheduler.waiting, scheduler.inUse]).toEqual([true, 3, 2]);
+    // The line is as it was: first come, first served.
+    early.release();
+    (await own).release();
+    (await second).release();
+    (await third).release();
+    other.release();
+    // Without its slot it is told nothing more.
+    const last = await Promise.all([
+      scheduler.acquire({ owner: "a" }),
+      scheduler.acquire({ owner: "b" }),
+    ]);
+    const waits = scheduler.acquire({ owner: "c" });
+    expect(told).toBe(2);
+    for (const lease of last) lease.release();
+    (await waits).release();
+    expect([scheduler.wanted, scheduler.inUse]).toEqual([false, 0]);
+  });
+
+  it("is not told of another that gives way: that one waits its turn", async () => {
+    const scheduler = new SlotScheduler([0]);
+    let told = 0;
+    const first = await scheduler.acquire({ owner: "a", giveWay: () => (told += 1) });
+    const second = scheduler.acquire({ owner: "b", giveWay: () => {} });
+    expect([told, scheduler.wanted, scheduler.waiting]).toEqual([0, false, 1]);
+    first.release();
+    (await second).release();
+  });
+
+  it("is told of a background request only when that waits for a slot and not for its gate", async () => {
+    const clock = new FakeClock();
+    let behaviour: BackgroundBehaviour = "stop";
+    const gate = new BackgroundGate({
+      clock,
+      drafts: new Drafts(clock),
+      behaviour: () => behaviour,
+    });
+    const scheduler = new SlotScheduler([0]);
+    let told = 0;
+    const lease = await scheduler.acquire({ owner: "me", gate, giveWay: () => (told += 1) });
+    // Foreground work is there, so it may not start, slot or no slot.
+    const leave = new AbortController();
+    const held = scheduler.acquire({
+      owner: "dawg",
+      priority: "background",
+      gate,
+      signal: leave.signal,
+    });
+    expect([told, scheduler.wanted]).toEqual([0, false]);
+    leave.abort();
+    await expect(held).rejects.toMatchObject({ kind: "aborted" });
+    behaviour = "share";
+    const shares = scheduler.acquire({ owner: "dawg", priority: "background", gate });
+    expect([told, scheduler.wanted]).toEqual([1, true]);
+    lease.release();
+    (await shares).release();
+    expect(clock.timers).toBe(0);
   });
 });
 
@@ -235,6 +311,44 @@ describe("scheduledClient", () => {
     expect(fake.sent).toHaveLength(0);
     expect(scheduler.waiting).toBe(0);
     held.release();
+    expect(scheduler.inUse).toBe(0);
+  });
+
+  it("goes on with a slot its owner holds already, and takes one only when there is none", async () => {
+    const scheduler = new SlotScheduler([0]);
+    const fake = fakeClient();
+    const queued: (number | null)[] = [];
+    let mine: SlotLease | null = await scheduler.acquire({ owner: "a" });
+    const progress = { type: "prompt_progress", processed: 1, total: 2, cached: 0 } as const;
+    const client = scheduledClient(fake.client, scheduler, {
+      owner: "a",
+      onQueue: (p) => queued.push(p),
+      held: async function* () {
+        yield progress;
+        const lease = mine;
+        mine = null;
+        return lease;
+      },
+    });
+    // Another waits already; the slot is not let go in between.
+    const other = scheduler.acquire({ owner: "b" });
+    const events: ModelStreamEvent[] = [];
+    const run = (async () => {
+      for await (const event of client.stream({ messages: [], tools: [] })) events.push(event);
+    })();
+    await tick();
+    expect(fake.sent.map((r) => r.slot)).toEqual([0]);
+    expect(events[0]).toEqual(progress);
+    expect([scheduler.waiting, queued]).toEqual([1, []]);
+    fake.gates.shift()?.();
+    await run;
+    (await other).release();
+    // The next request finds none held.
+    const next = drain(client.stream({ messages: [], tools: [] }));
+    await tick();
+    expect(scheduler.inUse).toBe(1);
+    fake.gates.shift()?.();
+    expect(await next).toBe("finished");
     expect(scheduler.inUse).toBe(0);
   });
 });

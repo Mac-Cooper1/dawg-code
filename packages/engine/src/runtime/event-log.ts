@@ -349,6 +349,8 @@ export interface Unfinished {
   background: BackgroundTask[];
   /** The last status reported. */
   status: string | null;
+  /** That status is "idle" with a line about work done meanwhile (a start read early). */
+  idleWork: boolean;
 }
 
 export function findUnfinished(events: readonly LoggedEvent[]): Unfinished {
@@ -362,6 +364,7 @@ export function findUnfinished(events: readonly LoggedEvent[]): Unfinished {
   let compaction: Unfinished["compaction"] = null;
   const background = new Map<string, BackgroundTask>();
   let status: string | null = null;
+  let idleWork = false;
   for (const { event, payload: p } of events) {
     switch (event) {
       case "turn.started":
@@ -413,6 +416,7 @@ export function findUnfinished(events: readonly LoggedEvent[]): Unfinished {
       }
       case "session.status":
         status = String(p.status);
+        idleWork = status === "idle" && typeof p.message === "string";
         break;
       default:
         break;
@@ -426,6 +430,7 @@ export function findUnfinished(events: readonly LoggedEvent[]): Unfinished {
     compaction,
     background: [...background.values()],
     status,
+    idleWork,
   };
 }
 
@@ -510,7 +515,8 @@ export function closeUnfinished(
       },
     });
   }
-  if (open.status !== null && open.status !== "idle" && open.status !== "error") {
+  const settled = open.status === null || open.status === "idle" || open.status === "error";
+  if (!settled || open.idleWork) {
     log.emit("session.status", { status: "idle", waitingOn: null, message: null });
   }
 }

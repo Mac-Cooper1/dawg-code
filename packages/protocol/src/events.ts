@@ -118,7 +118,10 @@ export const SessionStatusEventSchema = EventBaseSchema.extend({
   status: SessionStatusSchema,
   /** What the session waits on when `status` is "waiting"; otherwise null. */
   waitingOn: z.enum(["permission", "question", "plan", "elicitation"]).nullable(),
-  /** A short line for the sidebar, for example "Waiting for the model". */
+  /**
+   * A short line for the sidebar, for example "Waiting for the model". An idle session may have
+   * one too, for what the engine does meanwhile: it is no error, and the person can send.
+   */
   message: z.string().nullable(),
   /**
    * Set while the turn waits for its model, which is busy with other sessions' requests: 1 means

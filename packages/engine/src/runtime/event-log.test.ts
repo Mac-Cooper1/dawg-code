@@ -139,4 +139,20 @@ describe("the event log", () => {
     expect(open).toMatchObject({ turn: null, messages: [], tools: [], requests: [] });
     again.close();
   });
+
+  it("takes back what an idle session said it was doing when the engine went", () => {
+    const line = "Reading its instructions, so the first reply comes sooner.";
+    const log = EventLog.open(file, "s1", now);
+    log.emit("session.status", { status: "idle", waitingOn: null, message: line });
+    const again = EventLog.open(file, "s1", now);
+    closeUnfinished(again, 2_000);
+    expect(again.all().map((e) => [e.payload.status, e.payload.message])).toEqual([
+      ["idle", line],
+      ["idle", null],
+    ]);
+    // Once.
+    closeUnfinished(again, 3_000);
+    expect(again.all()).toHaveLength(2);
+    again.close();
+  });
 });

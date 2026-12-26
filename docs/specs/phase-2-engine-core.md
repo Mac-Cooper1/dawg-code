@@ -143,8 +143,12 @@ Rules:
 1. The start's key is worked out: the model file, the chat template, the llama.cpp build, and the start itself with the settings a template may render (tool choice, reasoning effort, parallel tool calls, template options). Sampling, the output limit and grammars are not in it.
 2. **No file for the key:** the start is sent alone, for one token, and the slot is saved. The request then reuses what was read. The session's status says that its instructions are being read for the first time.
 3. **A file, and nothing has run on the slot since the server loaded the model:** it is restored.
-4. **A file, but the slot has carried a request:** nothing is done. The server's own cache handles a change of conversation, and a restore would throw away what the slot holds.
+4. **A file, and the slot holds another conversation than the request's:** it is restored too, over what the slot holds.
+5. **A file, and the slot holds the request's conversation,** or its start with nothing after it: nothing is done.
 
+- **Why restore over a conversation.** Some models can only go back to a checkpoint, not to any token. b12359 makes one at the end of the start, but keeps only 8 per slot and drops the oldest first. Measured 2026-12-25 with a 4B model: during the fourth file of about 1,200 tokens the start's checkpoint was gone, and the next chat on that slot read all 5,500 tokens of its start again, though they were on disk. The file brings its own checkpoints. What the restore throws away is lost anyway when another conversation's prompt is read on the slot.
+- **What a conversation is.** A session's history between two compactions. Each request names it with a key (`ModelRequest.conversation`, never sent), and the store remembers for each slot whose request went out last. A fork goes on with its parent's conversation until one of them is compacted; a subagent with a start of its own has one of its own. After a compaction the next request is another conversation: the view is built again from the first note. Shortening one large result, or summarising only the end of the history, leaves it the same one.
+- A request that went out without the store being asked leaves the slot with nobody's conversation, so the next one with a file is restored.
 - Each launch of the server has a store of its own, which remembers the slots in use. Two sessions that need one unsaved start read it once. After its first request on a slot a session costs a lookup in memory.
 - Nothing here fails a request that the server survives: a problem is logged, and the request goes out as it is. An abort, or a foreground request, stops the read, and nothing is saved.
 - **A cut-off file ends the server.** b12359 refuses a file that is not a slot file, but aborts on one whose end is missing. So a slot is saved under another name, flushed, and renamed when it is whole; a file the server refused or did not survive is deleted. One whose restore only took too long is kept, and the request goes out without it: the file is not at fault, and the restore may still complete.
@@ -153,6 +157,18 @@ Rules:
 - Starts under 8,000 characters are not saved. `DAWG_SAVED_STARTS=0` turns all of it off, for diagnosis.
 - **The server's idle unload** (`--sleep-idle-seconds`) empties the slots without a new launch, so after 30 quiet seconds on a slot the store asks `/props` whether the server sleeps, and `/slots` whether a request on another slot woke it, and then restores the start.
 - A saved start holds the text of the person's instruction files and memory index, since they are part of the system message.
+
+**Early reads** (built 2026-12-25; engine `model/early.ts`). The first message of a new session need not wait for all of this: its start is put on a slot as soon as the session is open, while the person types. It is restored, or read alone and saved, as above.
+
+- **Only where nothing is lost.** An early read acts only on a slot that has carried no request since the model was loaded. On any other it does nothing, with or without a file: it would take away a conversation, idle or in mid-turn, for a session the person may never use. The first turn then does what a first turn does. A start read early counts as well, so a second new session does not read over the first one's. The session's own early read may be replaced.
+- **When.** For a session made new (`session.create`, `/clear`) that a person codes in, on a connection with saved starts and a pool of slots. Never on resume, and never for a fork, a subagent, a dawg's session or a background session. A change of model or effort before the first turn stops the read and starts one for the new choice.
+- **The same start.** It is made of the first request's own parts: the system message, the tools with those of the MCP servers, and the request settings. The MCP tools are still decided at the first turn. If the start is another one by then (a server was approved, for example), the turn ends the early read and reads its own.
+- **A slot, as a request holds one.** It waits in line for a slot, the gate counts it as foreground work, and its time is model time. It sends no conversation request and writes nothing to the history.
+- **It gives way.** When a request of another session has to wait for a slot, the read stops at once, nothing is saved, and it is not tried again. The first turn then reads the start as it did before. Two early reads do not stop each other: they take turns.
+- **The session's own first turn joins it.** From the moment that turn starts, the read gives way to nobody. The turn's first request waits for the read, shows how far it is, and goes on with the same slot. Stopping the turn does not stop the read, which then gives way again.
+- **The status.** While it reads and no turn runs the session is `idle`, with the message "Reading its instructions, so the first reply comes sooner." The sidebar and the terminal's prompt show that line, and nothing treats it as work.
+- **It ends** when the session is closed or deleted, or the engine stops. What goes wrong is logged with the saved starts, and is never an error of the session.
+- `DAWG_EARLY_START=0`, in the environment or the settings' `env`, turns early reads off, for diagnosis.
 
 All prompt text is written for this project. Each instruction must earn its place on the eval suite.
 

@@ -158,7 +158,7 @@ describe("the rule", () => {
     );
   });
 
-  test("a file, but the slot has carried a request: nothing is done", async () => {
+  test("a file, but a slot in use, and nobody says for which conversation: nothing is done", async () => {
     await launch();
     expect(await store().prepare(starting("Rex"))).toBe("saved");
     expect(await store().prepare(starting("Ada"))).toBe("saved");
@@ -266,6 +266,217 @@ describe("two sessions with one start", () => {
     expect(third.reads).toBe(1);
     // Being stopped is no failure.
     expect(logs.filter((line) => line.includes("not saved"))).toEqual([]);
+  });
+});
+
+describe("a slot that holds another conversation", () => {
+  const RESTORE = "/slots/0?action=restore";
+  /** A request of a conversation, whose start is `name`'s. */
+  const of = (conversation: string, name = "Rex", more: Partial<StartRequest> = {}) =>
+    starting(name, 0, { conversation, ...more });
+
+  test("the start is restored once at each change of conversation, never within one", async () => {
+    await launch();
+    const { paths, fetchImpl } = recording();
+    const s = store({ fetchImpl });
+    expect(await s.prepare(of("a"))).toBe("saved");
+    await cachedFor("Rex");
+    paths.length = 0;
+    expect(await s.prepare(of("a"))).toBe("none");
+    expect(paths).toEqual([]);
+    const requests = [of("b"), of("b"), of("a"), of("a"), of("b")];
+    const outcomes: string[] = [];
+    for (const request of requests) outcomes.push(await s.prepare(request));
+    expect(outcomes).toEqual(["restored", "none", "restored", "none", "restored"]);
+    expect(paths).toEqual([RESTORE, RESTORE, RESTORE]);
+    expect(requests.map((r) => r.reads)).toEqual([0, 0, 0, 0, 0]);
+    expect(await cachedFor("Rex")).toBeGreaterThanOrEqual(systemOf("Rex").content.length);
+  });
+
+  test("so it is for a conversation with another start, and one that nobody named", async () => {
+    await launch();
+    await store().prepare(starting("Rex"));
+    const s = store();
+    // A file from before this launch, over a conversation of this one.
+    expect(await s.prepare(of("ada", "Ada"))).toBe("saved");
+    await cachedFor("Ada");
+    expect(await s.prepare(of("rex"))).toBe("restored");
+    expect(await cachedFor("Rex")).toBeGreaterThanOrEqual(systemOf("Rex").content.length);
+    expect(await s.prepare(of("ada", "Ada"))).toBe("restored");
+    // A request that went out without the store.
+    s.markUsed(0);
+    expect(await s.prepare(of("ada", "Ada"))).toBe("restored");
+    // One with nothing to save, and one the store was told of, are their conversation's.
+    expect(await s.prepare(of("rex", "Rex", { start: null }))).toBe("none");
+    expect(await s.prepare(of("rex"))).toBe("none");
+    s.markUsed(0, "ada");
+    expect(await s.prepare(of("ada", "Ada"))).toBe("none");
+    expect(await s.prepare(of("rex"))).toBe("restored");
+  });
+
+  test("a start with nothing after it is anyone's who begins with it", async () => {
+    await launch();
+    const { paths, fetchImpl } = recording();
+    const s = store({ fetchImpl });
+    // Whoever sends the read tells the store of a request too, as the app does.
+    const early = of("a", "Rex", { early: true });
+    const read = early.read;
+    early.read = async () => {
+      s.markUsed(0, "a");
+      await read();
+    };
+    expect(await s.prepare(early)).toBe("saved");
+    paths.length = 0;
+    expect(await s.prepare(of("b"))).toBe("none");
+    expect(paths).toEqual([]);
+    // From here it is b's.
+    expect(await s.prepare(of("a"))).toBe("restored");
+    // For one that begins with something else it is as good as another conversation.
+    await store().prepare(starting("Ada", 1));
+    const u = store();
+    expect(await u.prepare(of("a", "Rex", { early: true }))).toBe("restored");
+    expect(await u.prepare(of("a", "Ada"))).toBe("restored");
+    // Stopped as it was restored: the start is there, and the conversation is not.
+    const stop = new AbortController();
+    const stopping = recording((path) => {
+      if (path.endsWith("restore")) stop.abort();
+      return undefined;
+    });
+    const t = store({ fetchImpl: stopping.fetchImpl });
+    t.markUsed(0, "a");
+    expect(await t.prepare(of("b", "Rex", { signal: stop.signal }))).toBe("restored");
+    expect(await t.prepare(of("a", "Ada"))).toBe("restored");
+    expect(stopping.paths.filter((path) => path === RESTORE)).toHaveLength(2);
+  });
+
+  test("without a file the start is read alone, once in a launch", async () => {
+    await launch();
+    const s = store();
+    s.markUsed(0, "a");
+    const first = of("b");
+    expect(await s.prepare(first)).toBe("saved");
+    expect(first.reads).toBe(1);
+    // Its file goes, to the budget for one. It is not read a second time.
+    await unlink(await onlyFile());
+    await s.prepare(of("a", "Ada"));
+    const again = of("b");
+    expect(await s.prepare(again)).toBe("none");
+    expect(again.reads).toBe(0);
+    // The conversation is on the slot now all the same.
+    expect(await s.prepare(of("b"))).toBe("none");
+  });
+
+  test("a file from before that the server refuses is read and saved anew", async () => {
+    await launch();
+    await store().prepare(starting("Rex"));
+    await writeFile(await onlyFile(), "not a slot file");
+    const s = store();
+    s.markUsed(0, "a");
+    const request = of("b");
+    expect(await s.prepare(request)).toBe("saved");
+    expect(request.reads).toBe(1);
+    await s.prepare(of("a", "Ada"));
+    expect(await s.prepare(of("b"))).toBe("restored");
+  });
+
+  test("a restore that fails costs only time", async () => {
+    await launch();
+    await store().prepare(starting("Rex"));
+    const { fetchImpl } = recording((path) => (path === RESTORE ? broken() : undefined));
+    const s = store({ fetchImpl });
+    s.markUsed(0, "a");
+    const request = of("b");
+    expect(await s.prepare(request)).toBe("none");
+    expect(request.reads).toBe(0);
+    expect(await files()).toHaveLength(1);
+    // The request went out, so the slot is its conversation's.
+    const calls = logs.length;
+    expect(await s.prepare(of("b"))).toBe("none");
+    expect(logs).toHaveLength(calls);
+  });
+
+  test("a setting that changed leaves the conversation on its slot, and only there", async () => {
+    await launch();
+    const s = store();
+    await s.prepare(of("a"));
+    await cachedFor("Rex");
+    const changed = of("a", "Rex, but louder", { settingChanged: true });
+    expect(await s.prepare(changed)).toBe("none");
+    expect(changed.reads).toBe(0);
+    // Another conversation came between: the start is read and saved as any new one.
+    await s.prepare(of("b"));
+    expect(await s.prepare(changed)).toBe("saved");
+    expect(changed.reads).toBe(1);
+    await s.prepare(of("b"));
+    expect(await s.prepare(changed)).toBe("restored");
+    // Nobody says whose it is: as if it were the conversation's own.
+    s.markUsed(0);
+    const unnamed = starting("Rex, but softer", 0, { settingChanged: true });
+    expect(await s.prepare(unnamed)).toBe("none");
+    expect(unnamed.reads).toBe(0);
+  });
+});
+
+describe("an early read", () => {
+  const early = (conversation: string, name = "Rex", slot = 0) =>
+    starting(name, slot, { conversation, early: true });
+
+  test("restores, or reads and saves, on a slot that has carried nothing", async () => {
+    await launch();
+    const s = store();
+    const read = early("new");
+    expect(await s.prepare(read)).toBe("saved");
+    expect(read.reads).toBe(1);
+    const restored = early("newer", "Rex", 1);
+    expect(await s.prepare(restored)).toBe("restored");
+    expect(restored.reads).toBe(0);
+  });
+
+  test("does nothing on any other, file or no file, and leaves its conversation there", async () => {
+    await launch();
+    await store().prepare(starting("Ada"));
+    const { paths, fetchImpl } = recording();
+    const s = store({ fetchImpl });
+    await s.prepare(starting("Rex", 0, { conversation: "a" }));
+    await cachedFor("Rex");
+    paths.length = 0;
+    // The same start, one with a file, and one without.
+    for (const name of ["Rex", "Ada", "Sam"]) {
+      const request = early("new", name);
+      expect(await s.prepare(request)).toBe("none");
+      expect(request.reads).toBe(0);
+    }
+    expect(paths).toEqual([]);
+    // The slot is still a's, and b's first request is another conversation's as ever.
+    expect(await s.prepare(starting("Rex", 0, { conversation: "a" }))).toBe("none");
+    expect(paths).toEqual([]);
+    expect(await s.prepare(starting("Ada", 0, { conversation: "new" }))).toBe("restored");
+  });
+
+  test("is not read over another session's, only over its own session's", async () => {
+    await launch();
+    const s = store();
+    expect(await s.prepare(early("one"))).toBe("saved");
+    for (const name of ["Rex", "Ada"]) {
+      const second = early("two", name);
+      expect(await s.prepare(second)).toBe("none");
+      expect(second.reads).toBe(0);
+    }
+    // The first session's effort was changed, say: its start is another one now.
+    const changed = early("one", "Ada");
+    expect(await s.prepare(changed)).toBe("saved");
+    expect(changed.reads).toBe(1);
+    // Stopped halfway, it can be read again too.
+    const stop = new AbortController();
+    const halfway = { ...early("one", "Sam"), signal: stop.signal, read: async () => stop.abort() };
+    expect(await s.prepare(halfway)).toBe("none");
+    expect(await s.prepare(early("two", "Sam"))).toBe("none");
+    // Half a start is not the start, once another slot's session has saved it.
+    expect(await s.prepare(early("two", "Sam", 1))).toBe("saved");
+    expect(await s.prepare(early("one", "Sam"))).toBe("restored");
+    // Its first request takes the slot for the conversation.
+    expect(await s.prepare(starting("Sam", 0, { conversation: "one" }))).toBe("none");
+    expect(await s.prepare(early("one", "Rex"))).toBe("none");
   });
 });
 
@@ -457,16 +668,28 @@ describe("after the server's idle unload", () => {
     expect(await cachedFor("Ada")).toBeGreaterThanOrEqual(systemOf("Ada").content.length);
   });
 
-  test("awake all the time: a conversation is never restored over", async () => {
+  test("awake all the time: a conversation is never restored over itself", async () => {
     await launch();
     const s = store({ clock });
-    await s.prepare(starting("Rex"));
-    await s.prepare(starting("Ada"));
+    await s.prepare(starting("Rex", 0, { conversation: "rex" }));
+    await s.prepare(starting("Ada", 0, { conversation: "ada" }));
     await cachedFor("Ada", 0);
     await cachedFor("Title", 1);
     quiet();
-    expect(await s.prepare(starting("Rex"))).toBe("none");
+    expect(await s.prepare(starting("Ada", 0, { conversation: "ada" }))).toBe("none");
     expect(await cachedFor("Ada")).toBeGreaterThanOrEqual(systemOf("Ada").content.length);
+  });
+
+  test("an early read acts on the slot again, which carries nothing now", async () => {
+    await launch();
+    const s = store({ clock });
+    await s.prepare(starting("Rex", 0, { conversation: "rex" }));
+    await cachedFor("Rex");
+    const early = { conversation: "new", early: true };
+    expect(await s.prepare(starting("Rex", 0, early))).toBe("none");
+    await sleep();
+    quiet();
+    expect(await s.prepare(starting("Rex", 0, early))).toBe("restored");
   });
 
   test("woken by a request on another slot: the slot is known to be empty", async () => {

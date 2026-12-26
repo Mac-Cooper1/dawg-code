@@ -73,6 +73,11 @@ export interface ModelRequest {
   signal?: AbortSignal;
   /** Phase 6, milestone 10: never sent to the server. Absent: "foreground". */
   priority?: RequestPriority;
+  /**
+   * Never sent: which conversation the request goes on with, the same for all that share its
+   * history (../model/starts.ts). Absent: whoever keeps starts cannot tell.
+   */
+  conversation?: string;
   /** Phase 6, milestone 10: never sent: told of a background request's waits. Absent: nobody. */
   waits?: RequestWaits;
   /**

@@ -54,6 +54,14 @@ export interface McpDecision {
   segment: string;
 }
 
+export interface McpDecisionInput {
+  contextWindow: number;
+  /** Tokens the tools' schemas take in a request. */
+  estimate(tools: readonly AnyTool[]): number;
+  waitMs?: number;
+  env?: Readonly<Record<string, string | undefined>>;
+}
+
 interface Held {
   plan: McpServerPlan;
   connection: McpConnection;
@@ -242,18 +250,23 @@ export class SessionMcp {
    * still starting, then compares the schemas' size with the window. Later calls return the
    * same decision.
    */
-  async decide(input: {
-    contextWindow: number;
-    /** Tokens the tools' schemas take in a request. */
-    estimate(tools: readonly AnyTool[]): number;
-    waitMs?: number;
-    env?: Readonly<Record<string, string | undefined>>;
-  }): Promise<McpDecision> {
+  async decide(input: McpDecisionInput): Promise<McpDecision> {
     if (this.#decision !== null) return this.#decision;
-    const waitMs = input.waitMs ?? MCP_START_WAIT_MS;
-    await Promise.all([...this.#held.values()].map((h) => h.connection.whenSettled(waitMs)));
-    if (this.#decision !== null) return this.#decision;
+    await this.ready(input.waitMs);
+    this.#decision ??= this.#asItStands(input);
+    return this.#decision;
+  }
 
+  /**
+   * What `decide` would say now, after the same wait, with nothing decided: a server that connects
+   * or is approved before the first request still changes the list.
+   */
+  async foresee(input: McpDecisionInput): Promise<McpDecision> {
+    await this.ready(input.waitMs);
+    return this.#decision ?? this.#asItStands(input);
+  }
+
+  #asItStands(input: McpDecisionInput): McpDecision {
     const filter = this.#options.filter;
     const connected = [...this.#held.values()].filter(
       (h) =>
@@ -269,8 +282,7 @@ export class SessionMcp {
       return held === undefined || held.connection.state !== "connected";
     });
     if (connected.length === 0 && pending.length === 0) {
-      this.#decision = { mode: "none", tools: [], segment: "" };
-      return this.#decision;
+      return { mode: "none", tools: [], segment: "" };
     }
     const entries = this.#connectedTools();
     const direct = entries.map((e) => this.#make(e.server, e.fullName, e.tool));
@@ -297,7 +309,7 @@ export class SessionMcp {
     if (search || reachLater) tools.push(toolSearchTool, callMcpTool);
     // The resource tools come with any MCP server, decided here once like the rest.
     tools.push(...MCP_RESOURCE_TOOLS);
-    this.#decision = {
+    return {
       mode: search ? "search" : "direct",
       tools,
       segment: renderMcpSegment({
@@ -310,7 +322,6 @@ export class SessionMcp {
         later: reachLater ? pending.map((p) => p.name).sort(compare) : [],
       }),
     };
-    return this.#decision;
   }
 
   /** The tool object for a server tool, made once per schema. */

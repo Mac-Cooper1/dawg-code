@@ -3,7 +3,7 @@
  *
  * Precedence, highest first: needs you (a pending card) → queued for the model → working →
  * error → done, unread → idle. A queued session is "working" with a `queuePosition`; the engine's
- * status message is its own wording and is not read.
+ * status message is its own wording, shown as it is and never read.
  */
 import { scheduledSubtitle, scheduledWorking } from "../lib/schedules.ts";
 import { permissionNeed, toolActivity } from "../lib/tools.ts";
@@ -182,6 +182,8 @@ export function sessionMark(input: MarkInput): MarkInfo {
   }
   if (isUnread(input)) return { mark: "unread", subtitle: "Done, not opened yet" };
   if (input.stoppedByUser) return { mark: "idle", subtitle: "Stopped by you" };
+  // What the engine does for it meanwhile (reads its start), which the person need not wait for.
+  if (session.statusMessage !== null) return { mark: "idle", subtitle: session.statusMessage };
   // Round 8: an idle session with loops or scheduled prompts says when the next one runs.
   const scheduled =
     input.now === undefined ? null : scheduledSubtitle(session.schedules, input.now);
