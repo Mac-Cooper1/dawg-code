@@ -46,6 +46,7 @@ import type { Emit } from "../loop/types.ts";
 import type { SlotScheduler } from "../model/slots.ts";
 import { grantedFrom } from "../permissions/auto/rules.ts";
 import { decidePermission, describePermissionRequest } from "../permissions/index.ts";
+import type { NotedProjectText } from "../prompt/project-text.ts";
 import { RuntimeError } from "../runtime/errors.ts";
 import type { LoggedEvent } from "../runtime/event-log.ts";
 import type { SessionRuntime } from "../runtime/session.ts";
@@ -236,6 +237,8 @@ export interface AgentHost {
     prefix: PromptPrefix;
     tools: readonly AnyTool[];
     toolMap: ReadonlyMap<string, AnyTool>;
+    /** The parent's project text, when it is in its notes (`SubagentRole.fork`). */
+    projectText?: NotedProjectText | null;
     view: readonly Message[];
   };
   /** The tools a session offers, before the agent tools: what an agent's subset comes from. */
@@ -1946,7 +1949,14 @@ export class SubagentManager {
       label,
       systemText: spec === null ? null : subagentSystemText(spec.prompt),
       fork:
-        fork === null ? null : { prefix: fork.prefix, tools: fork.tools, toolMap: fork.toolMap },
+        fork === null
+          ? null
+          : {
+              prefix: fork.prefix,
+              tools: fork.tools,
+              toolMap: fork.toolMap,
+              projectText: fork.projectText ?? null,
+            },
       tools: (offered) =>
         spec === null ? offered : agentTools(spec, offered, { memory: memory !== null }),
       memory,

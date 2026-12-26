@@ -111,6 +111,10 @@ Before it reads your first message, a model reads dawg's instructions and a desc
 
 On the command line, `--prompt-set full` does it for one run. `lean` in place of `full` gives any other model the short start, for example a small model file you added yourself, and `auto` goes back to what suits the model. `/status` says when a session has the short start. A session keeps what it opened with, even if you switch its model; reopening it chooses again.
 
+### Reading the start once for every project (experimental)
+
+Your instruction files (`CLAUDE.md`) and the project's memory are part of what a model reads first, so on a slow Mac each new project means reading everything again. `--project-text note` on the command line, or `DAWG_PROJECT_TEXT` set to `note` in the same `env` settings, gives the model that text in the first message of the session instead. The part before it is then the same in every project that has no skills, agents, MCP servers or output style of its own, and is read once. The model still follows your files, and gets them again when they changed since a session was last open. `start` is the usual place and the default. We have not measured yet whether models follow the files as well from there.
+
 ## Sessions
 
 ### Starting a session

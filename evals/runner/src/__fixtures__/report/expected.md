@@ -2,10 +2,10 @@
 
 Sources: `2026-11-20-claude-code-qwen3.8-27b.jsonl`, `2026-11-20-opencode-qwen3.8-27b.jsonl`
 
-| Agent | Model | Prompt set | Passed | Pass rate | Tasks | Skipped | Errors |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| claude-code | qwen3.8-27b | - | 2/2 | 100% | 2 | 0 | 0 |
-| opencode | qwen3.8-27b | - | 2/4 | 50% | 2 | 1 | 1 |
+| Agent | Model | Prompt set | Project text | Passed | Pass rate | Tasks | Skipped | Errors |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| claude-code | qwen3.8-27b | - | - | 2/2 | 100% | 2 | 0 | 0 |
+| opencode | qwen3.8-27b | - | - | 2/4 | 50% | 2 | 1 | 1 |
 
 ## claude-code / qwen3.8-27b
 

@@ -184,7 +184,9 @@ state.
   call and its result. Mode changes, date changes, plan approval, finished background commands,
   added directories, instruction files for newly touched directories, repetition and cut-off
   replies. What the model was last told (mode, date) is read back from the view by matching the
-  assembler's rendering of each possible note, so a live session and a resumed one agree.
+  assembler's rendering of each possible note, so a live session and a resumed one agree. So is
+  the project's text, when a session has it in its notes and not in the prefix
+  (../prompt/project-text.ts).
 - Prompts go through `PromptAssembler.prompt` and every tool result's text through
   `PromptAssembler.quote` before it is stored, so nothing from outside can pass for a note.
 - Requests carry the profile's sampling, `maxOutputTokens`, effort (when the model has levels),
@@ -322,9 +324,9 @@ protocol method or flag sets it.
 size a compaction left. `compactAt` is the size above which the session compacts before a turn
 (the profile's threshold of the window), null when the window is unknown. `breakdown` splits
 `contextUsed` into `systemPrompt`, `instructions` (the instruction files rendered into the
-prefix; ones added later as notes count as messages), `tools` and `messages`, each estimated
-with the engine's token estimator and scaled to add up exactly to `contextUsed` (the remainder
-goes to `messages`). `usage.updated` goes out after each request, after a compaction (which reads
+prefix, or in a note that gives the project's text; ones added later for a folder count as
+messages), `tools` and `messages`, each estimated with the engine's token estimator and scaled to
+add up exactly to `contextUsed` (the remainder goes to `messages`). `usage.updated` goes out after each request, after a compaction (which reads
 the instruction files again and rebuilds the prefix) or a trim, and after a model switch. On
 resume the figures are rebuilt from the transcript and split again. `/context` shows the same
 numbers, through `contextUsage()`.

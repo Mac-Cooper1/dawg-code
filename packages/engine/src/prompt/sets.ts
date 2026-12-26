@@ -11,6 +11,7 @@
  * sessions; a dawg's sessions and subagents have their own rules for what they are offered.
  * See docs/specs/phase-2-engine-core.md, "Prompt sets".
  */
+import { chooseByVariable } from "./choice.ts";
 
 interface PromptSetParts {
   /**
@@ -98,33 +99,11 @@ export function promptSetLine(set: PromptSet | null): string | null {
 /** Names the set, or `auto` for the model's own. In the environment or the settings' `env`. */
 export const PROMPT_SET_VARIABLE = "DAWG_PROMPT_SET";
 
-/**
- * The set a session opens with: the engine's option, else the first environment that sets
- * `DAWG_PROMPT_SET` to a value there is (`auto` means the model's), else the model's own.
- * `problem` is a sentence for the person about values that were ignored, or null.
- */
+/** The set a session opens with, from the option, `DAWG_PROMPT_SET` and the model (./choice.ts). */
 export function choosePromptSet(input: {
   option: PromptSetId | undefined;
   environments: readonly Readonly<Record<string, string | undefined>>[];
   profile: PromptSetId;
 }): { id: PromptSetId; problem: string | null } {
-  if (input.option !== undefined) return { id: input.option, problem: null };
-  const ignored: string[] = [];
-  let chosen: PromptSetId | null = null;
-  for (const environment of input.environments) {
-    const given = environment[PROMPT_SET_VARIABLE]?.trim() ?? "";
-    if (given === "") continue;
-    const value = given.toLowerCase();
-    if (value === "auto") break;
-    if (isPromptSetId(value)) {
-      chosen = value;
-      break;
-    }
-    ignored.push(JSON.stringify(given.slice(0, 40)));
-  }
-  const problem =
-    ignored.length === 0
-      ? null
-      : `${PROMPT_SET_VARIABLE} was ignored: it is set to ${[...new Set(ignored)].join(" and ")}, not to one of ${[...PROMPT_SET_IDS, "auto"].join(", ")}.`;
-  return { id: chosen ?? input.profile, problem };
+  return chooseByVariable({ variable: PROMPT_SET_VARIABLE, values: PROMPT_SET_IDS, ...input });
 }

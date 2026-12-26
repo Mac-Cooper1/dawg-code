@@ -9,7 +9,10 @@ import {
   loadMemoryIndex,
   MEMORY_MAX_BYTES,
   memoryDirectory,
+  memoryIndexOf,
   memoryProjectRoot,
+  renderMemoryFolder,
+  renderMemoryGuidance,
   renderMemoryPrompt,
 } from "./memory.ts";
 
@@ -159,6 +162,49 @@ describe("loading MEMORY.md", () => {
     // The instructions say when to save and when not to.
     expect(a).toMatch(/Save a memory when/);
     expect(a).toMatch(/Do not save what can be learned again from the project/);
+  });
+});
+
+describe("the memory's words", () => {
+  const KEEP_IT_SHORT =
+    'Keep it short: one line per memory, pointing to a topic file in the same folder that holds the detail, like "- [Test setup](testing.md): runs on a local database; reset it with make db-reset". Read a topic file with Read when its subject comes up. Use Write and Edit to keep the folder; working in it needs no permission. What you change now is seen from the next session on.';
+  const WHAT_TO_SAVE = `Save a memory when you learn something that will still help in a later session and that cannot be found again from the project itself:
+- how the person likes to work: preferences, corrections, things to avoid, and approaches they confirmed; their role and what they know well;
+- facts about the project that are not in its code, instruction files or git history: why things are the way they are, decisions and constraints, deadlines, who owns what;
+- where to find things outside the project: trackers, dashboards, documents, other repositories.
+When the person asks you to remember something, save it. When they ask you to forget something, remove it.
+
+Do not save what can be learned again from the project: its structure, file paths, how the code works, commands that are in its files, or fixes already in the code or its git history. Do not save what only matters to the current conversation, such as the state of the task at hand. Never save secrets: passwords, keys, tokens.
+
+Before adding a memory, look for one on the same subject and update it instead. Correct or remove memories that turn out to be wrong or out of date. Write short, plain statements, and add the date when it matters.`;
+  const index = memoryIndexOf("/data/memory", "- [Style](style.md): tabs\n");
+
+  it("are the same bytes as ever in the system message", () => {
+    // Every session that has the project's text there starts with them: a change is one for all.
+    expect(renderMemoryPrompt(index)).toBe(`# Memory
+
+You have a memory folder for this project that lasts from one session to the next: /data/memory
+
+MEMORY.md in that folder is its index. Its first 200 lines are loaded into this prompt when a session starts; below is what it held when this one started. ${KEEP_IT_SHORT}
+
+${WHAT_TO_SAVE}
+
+## MEMORY.md
+
+- [Style](style.md): tabs`);
+  });
+
+  it("name no folder where the note gives it, and say so", () => {
+    const guidance = renderMemoryGuidance();
+    expect(guidance).toContain("The note at the start of this session gives the folder's path");
+    expect(guidance).toContain(KEEP_IT_SHORT);
+    expect(guidance.endsWith(`\n\n${WHAT_TO_SAVE}`)).toBe(true);
+    expect(guidance).not.toContain("/data");
+    const folder = renderMemoryFolder(index);
+    expect(folder).toContain("/data/memory");
+    expect(folder.endsWith("\n\n## MEMORY.md\n\n- [Style](style.md): tabs")).toBe(true);
+    // Between them they say what the one segment says, and nothing twice.
+    expect(folder).not.toContain("Keep it short");
   });
 });
 

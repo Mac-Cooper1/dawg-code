@@ -7,6 +7,7 @@ import {
   type AgentRunResult,
   DUMMY_API_KEY,
   type Endpoint,
+  type ProjectText,
   type PromptSet,
   unmetRequirements,
 } from "./adapters/types.ts";
@@ -59,6 +60,8 @@ export interface RunOptions {
   label?: string;
   /** The prompt set the adapter was told to pass on; stored in every row. */
   promptSet?: PromptSet;
+  /** The place of the project's text the adapter was told to pass on; stored likewise. */
+  projectText?: ProjectText;
   checkTimeoutMs?: number;
   /** Overrides each task's timeout (tests). */
   agentTimeoutMs?: number;
@@ -100,6 +103,7 @@ type RowBase = Pick<
   | "endpoint"
   | "label"
   | "prompt_set"
+  | "project_text"
   | "task"
   | "level"
   | "trial"
@@ -138,6 +142,7 @@ export async function runSuite(opts: RunOptions): Promise<RunSummary> {
       opts.adapter.needsEndpoint && opts.endpoint ? sanitizeEndpoint(opts.endpoint.url) : null,
     label: opts.label ?? null,
     prompt_set: opts.promptSet ?? null,
+    project_text: opts.projectText ?? null,
     task: task.id,
     level: task.level,
     trial,

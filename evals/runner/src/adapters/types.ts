@@ -4,6 +4,10 @@ import type { Task } from "../task.ts";
 export const PROMPT_SETS = ["full", "lean"] as const;
 export type PromptSet = (typeof PROMPT_SETS)[number];
 
+/** Where dawg can have a project's instruction files and memory: `dawg --project-text <place>`. */
+export const PROJECT_TEXTS = ["start", "note"] as const;
+export type ProjectText = (typeof PROJECT_TEXTS)[number];
+
 /** Where the agent sends model requests. Always points at the recording proxy. */
 export interface Endpoint {
   /** OpenAI-style base URL, ending in /v1. */

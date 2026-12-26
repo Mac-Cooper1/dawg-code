@@ -30,7 +30,7 @@ test("rows written before waits, prompt sets and levels still load, and read as 
     "answer-repo-question",
   ]);
   for (const row of rows) {
-    expect(row).toMatchObject({ prompt_set: null, level: null });
+    expect(row).toMatchObject({ prompt_set: null, project_text: null, level: null });
     expect(row.metrics.cache_reuse_ratio).not.toBeNull();
     expect(row.metrics).toMatchObject({
       first_read_ms: null,

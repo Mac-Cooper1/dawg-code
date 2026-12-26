@@ -6,7 +6,14 @@
 import { closeSync, constants, fstatSync, openSync, readSync, statSync } from "node:fs";
 import path from "node:path";
 import { parseRuleList } from "@dawg/compat";
-import { isPromptSetId, PROMPT_SET_IDS, type PromptSetId } from "@dawg/engine";
+import {
+  isProjectTextPlacement,
+  isPromptSetId,
+  PROJECT_TEXT_PLACEMENTS,
+  PROMPT_SET_IDS,
+  type ProjectTextPlacement,
+  type PromptSetId,
+} from "@dawg/engine";
 import { type PermissionMode, PermissionModeSchema } from "@dawg/protocol";
 
 export type OutputFormat = "text" | "json" | "stream-json";
@@ -30,6 +37,11 @@ export interface CliOptions {
    * `DAWG_PROMPT_SET`, else what suits the model.
    */
   promptSet?: PromptSetId | null;
+  /**
+   * `--project-text`: where sessions have the project's instruction files and memory. Null or left
+   * out (`auto`): `DAWG_PROJECT_TEXT`, else what suits the model.
+   */
+  projectText?: ProjectTextPlacement | null;
   permissionMode: PermissionMode | null;
   allowedTools: string[];
   disallowedTools: string[];
@@ -103,6 +115,7 @@ const FLAGS: Record<string, Spec> = {
   "--model-file": { type: "value", key: "modelFile", metavar: "path" },
   "--context-size": { type: "value", key: "contextSize", metavar: "tokens" },
   "--prompt-set": { type: "value", key: "promptSet", metavar: "set" },
+  "--project-text": { type: "value", key: "projectText", metavar: "place" },
   "--permission-mode": { type: "value", key: "permissionMode", metavar: "mode" },
   "--dangerously-skip-permissions": { type: "boolean", key: "skipPermissions" },
   "--allowedTools": { type: "list", key: "allowedTools", metavar: "rules" },
@@ -183,6 +196,15 @@ function parsePromptSet(value: string): PromptSetId | null {
   if (isPromptSetId(value)) return value;
   throw new UsageError(
     `--prompt-set must be one of ${["auto", ...PROMPT_SET_IDS].join(", ")}, not "${value}".`,
+  );
+}
+
+/** `--project-text`: a place, or null for `auto`. */
+function parseProjectText(value: string): ProjectTextPlacement | null {
+  if (value === "auto") return null;
+  if (isProjectTextPlacement(value)) return value;
+  throw new UsageError(
+    `--project-text must be one of ${["auto", ...PROJECT_TEXT_PLACEMENTS].join(", ")}, not "${value}".`,
   );
 }
 
@@ -308,6 +330,7 @@ function parseOrThrow(argv: readonly string[]): ParsedArgs {
     contextSize:
       values.contextSize === undefined ? null : positiveInt("--context-size", values.contextSize),
     promptSet: values.promptSet === undefined ? null : parsePromptSet(values.promptSet),
+    projectText: values.projectText === undefined ? null : parseProjectText(values.projectText),
     permissionMode,
     allowedTools: parseRuleList(lists.allowedTools),
     disallowedTools: parseRuleList(lists.disallowedTools),
@@ -415,6 +438,7 @@ function compatOptions(
     modelFile: null,
     contextSize: null,
     promptSet: null,
+    projectText: null,
     permissionMode: null,
     allowedTools: [],
     disallowedTools: [],
@@ -566,6 +590,11 @@ Model (one of):
                                    lean (fewer, so a small model answers sooner and keeps more
                                    of its context window) or auto (default: DAWG_PROMPT_SET,
                                    else what suits the model)
+  --project-text <place>           Where sessions have the project's instruction files and
+                                   memory: start (in the system message), note (in the first
+                                   note, so the system message is the same in every project)
+                                   or auto (default: DAWG_PROJECT_TEXT, else what suits the
+                                   model)
 
 Output (with -p):
   --output-format <format>         text (default): the final message

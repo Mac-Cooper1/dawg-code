@@ -67,7 +67,9 @@ test("--levels keeps the tasks of those levels, and rows carry the level", async
   expect(await run("--results-dir", dir, "--levels", "1,3")).toBe(0);
   const file = out.find((l) => l.startsWith("results: "))?.slice("results: ".length) as string;
   const { rows } = readResultFiles([file]);
-  expect(rows.map((r) => [r.task, r.level, r.prompt_set])).toEqual([["needs-mcp", 3, null]]);
+  expect(rows.map((r) => [r.task, r.level, r.prompt_set, r.project_text])).toEqual([
+    ["needs-mcp", 3, null, null],
+  ]);
 
   out.length = 0;
   expect(await run("--results-dir", dir, "--levels", "1")).toBe(2);
@@ -78,7 +80,7 @@ test("--levels keeps the tasks of those levels, and rows carry the level", async
   expect(out.join("\n")).toContain('--levels must be a list of 1, 2, 3 (got "1,x")');
 });
 
-test("--prompt-set is refused where it would do nothing", async () => {
+test("--prompt-set and --project-text are refused where they would do nothing", async () => {
   const refused = async (...args: string[]) => {
     out.length = 0;
     expect(await main(args)).toBe(2);
@@ -93,6 +95,17 @@ test("--prompt-set is refused where it would do nothing", async () => {
   expect(await refused("dawgs", "run", "--prompt-set", "lean")).toContain(
     "--prompt-set is only for `run`",
   );
+  expect(await refused("run", "--agent", "opencode", "--project-text", "note")).toContain(
+    "--project-text is only for --agent dawg",
+  );
+  expect(await refused("run", "--agent", "dawg", "--project-text", "top")).toContain(
+    '--project-text must be start or note (got "top")',
+  );
+  for (const command of [["dawgs", "run"], ["validate"]]) {
+    expect(await refused(...command, "--project-text", "note")).toContain(
+      "--project-text is only for `run`",
+    );
+  }
   expect(await refused("validate", "--levels", "1")).toContain("--levels is only for `run`");
 });
 

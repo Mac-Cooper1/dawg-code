@@ -129,4 +129,5 @@ export const fakeProfile: ModelProfile = {
   parallelToolCalls: false,
   chatTemplateKwargs: null,
   promptSet: "full",
+  projectText: "start",
 };

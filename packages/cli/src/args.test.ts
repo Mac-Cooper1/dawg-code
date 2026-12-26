@@ -126,6 +126,25 @@ describe("--prompt-set", () => {
   });
 });
 
+describe("--project-text", () => {
+  it("reads a place; auto, the default, leaves the choice to the engine", () => {
+    expect(options(["-p", "x", "--project-text", "note"]).projectText).toBe("note");
+    expect(options(["--project-text=start"]).projectText).toBe("start");
+    expect(options(["-p", "x", "--project-text", "auto"]).projectText).toBeNull();
+    expect(options(["-p", "x"]).projectText).toBeNull();
+    expect(options(["serve", "--project-text", "note"]).projectText).toBe("note");
+    expect(options(["acp", "--project-text", "note"]).projectText).toBe("note");
+  });
+
+  it("refuses any other value, and no value", () => {
+    expect(error(["-p", "x", "--project-text", "top"])).toBe(
+      '--project-text must be one of auto, start, note, not "top".',
+    );
+    expect(error(["-p", "x", "--project-text"])).toContain("--project-text needs a place");
+    expect(error(["compat", "--project-text", "note"])).toContain("--project-text");
+  });
+});
+
 describe("--effort", () => {
   it("reads a level and leaves the default alone without one", () => {
     expect(options(["-p", "x", "--effort", "low"]).effort).toBe("low");

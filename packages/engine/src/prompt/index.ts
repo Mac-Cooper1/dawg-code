@@ -19,6 +19,19 @@ export {
   renderNote,
   renderSessionContext,
 } from "./notes.ts";
+export {
+  chooseProjectText,
+  isProjectTextPlacement,
+  knownProjectText,
+  type NotedProjectText,
+  PROJECT_TEXT_PLACEMENTS,
+  PROJECT_TEXT_VARIABLE,
+  type ProjectTextPlacement,
+  projectTextIn,
+  renderProjectText,
+  withProjectText,
+  withProjectTextFirst,
+} from "./project-text.ts";
 export { canonicalizeSchema } from "./schema.ts";
 export {
   choosePromptSet,

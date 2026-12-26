@@ -6,7 +6,7 @@ import {
   opencodeAdapter,
   piAdapter,
 } from "./external.ts";
-import type { AgentAdapter, PromptSet } from "./types.ts";
+import type { AgentAdapter, ProjectText, PromptSet } from "./types.ts";
 
 export const ADAPTER_IDS = [
   "reference",
@@ -30,6 +30,8 @@ export interface AdapterOptions {
   effort?: string;
   /** What a session starts with; only the dawg adapter takes it. */
   promptSet?: PromptSet;
+  /** Where a session has the project's text; only the dawg adapter takes it. */
+  projectText?: ProjectText;
 }
 
 export function createAdapter(id: string, opts: AdapterOptions = {}): AgentAdapter {
@@ -45,11 +47,18 @@ export function createAdapter(id: string, opts: AdapterOptions = {}): AgentAdapt
         `starts with, and ${id} has none.`,
     );
   }
+  if (opts.projectText !== undefined && id !== "dawg") {
+    throw new Error(
+      `--project-text is only for --agent dawg: it picks where dawg gives the model a project's ` +
+        `instruction files, and ${id} has no such choice.`,
+    );
+  }
   const ext = {
     bin: opts.agentBin,
     features: opts.features,
     effort: opts.effort,
     promptSet: opts.promptSet,
+    projectText: opts.projectText,
   };
   switch (id) {
     case "reference":

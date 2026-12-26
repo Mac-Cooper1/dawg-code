@@ -106,6 +106,7 @@ node evals/runner/src/cli.ts speed --endpoint http://127.0.0.1:8080   # how fast
 | `--agent-features a,b`     | Extra features the agent claims (matched against `requires`)                     |
 | `--effort <level>`         | Reasoning effort for `--agent dawg`, added to each row's label. dawg accepts only a level the model's chat template lists, read from llama-server's `/props` (the proxy passes it through). Other agents refuse it: set the effort on the model server instead (llama-server `--reasoning-effort <level>`), so every agent runs with the same one |
 | `--prompt-set <full\|lean>` | What dawg starts a session with, passed on as `dawg --prompt-set <id>` and stored in each row. Without it nothing is passed and dawg picks by model. Only for `--agent dawg`; other agents refuse it |
+| `--project-text <start\|note>` | Where dawg gives the model the task's instruction files and memory: in the system message (`start`) or in the session's first note (`note`). Passed on as `dawg --project-text <place>` and stored in each row. Without it nothing is passed and dawg picks by model. Only for `--agent dawg`; other agents refuse it |
 | `--timeout-scale <x>`      | Multiply every task's time limit, for slow hardware or large models. Timed-out runs still count as failures, so note the scale in `--label` when comparing |
 | `--proxy-cmd <command>`    | How to launch the proxy. Default `node evals/proxy/src/cli.ts`                   |
 | `--tasks-dir`, `--results-dir` | Defaults `evals/tasks`, `evals/results`                                      |
@@ -128,7 +129,7 @@ Artefacts per run go to `evals/results/tmp/<run-id>/`: `agent.stdout.log`, `agen
 
 ### Results and metrics
 
-Rows are appended to `evals/results/<YYYY-MM-DD>-<agent>-<model-slug>.jsonl` (UTC date of the run start). Each row holds the agent, model, sanitised endpoint (no credentials or query), label, task, trial, `status` (`pass`, `fail`, `skipped`, `error`), check and agent exit codes and timeouts, agent wall time, the prompt set (`prompt_set`: `full`, `lean`, or null when `--prompt-set` was not given), the task's `level`, and these metrics:
+Rows are appended to `evals/results/<YYYY-MM-DD>-<agent>-<model-slug>.jsonl` (UTC date of the run start). Each row holds the agent, model, sanitised endpoint (no credentials or query), label, task, trial, `status` (`pass`, `fail`, `skipped`, `error`), check and agent exit codes and timeouts, agent wall time, the prompt set (`prompt_set`: `full`, `lean`, or null when `--prompt-set` was not given), the place of the project's text (`project_text`: `start`, `note`, or null when `--project-text` was not given), the task's `level`, and these metrics:
 
 | Metric                 | Source                                                                              |
 | ---------------------- | ----------------------------------------------------------------------------------- |
@@ -144,16 +145,17 @@ Rows are appended to `evals/results/<YYYY-MM-DD>-<agent>-<model-slug>.jsonl` (UT
 | `read_ms`, `gen_ms`    | Those sums of time: how long the server spent reading and generating in the whole run |
 | `failed_edits`         | Reserved for transcript parsing; always null for now                                |
 
-`first_token_ms` and `first_answer_ms` are null when the agent does not stream or no reply came. The others need the server's `timings`, so they are null for hosted endpoints. Rows from before these fields, `prompt_set` and `level` existed still load; the missing fields read as null.
+`first_token_ms` and `first_answer_ms` are null when the agent does not stream or no reply came. The others need the server's `timings`, so they are null for hosted endpoints. Rows from before these fields, `prompt_set`, `project_text` and `level` existed still load; the missing fields read as null.
 
 API keys are never written: the runner passes the key's env var _name_ to the proxy and never reads its value.
 
-`report` turns one or more result files into a Markdown scoreboard: a summary per agent, model and prompt set, then for each of them the per-task pass rates with medians of the cost metrics (malformed tool calls are a total), the pass rate per level, the waits and speeds (medians too), skipped tasks and errors. Two prompt sets on one model are two sections, `## dawg / qwen3.5-4b-q4 / full set` and `… / lean set`, and rows with no set have a section of their own. Errors count as failures in the pass rate but are left out of the cost medians. The output depends only on the rows, so it is stable and diffable.
+`report` turns one or more result files into a Markdown scoreboard: a summary per agent, model, prompt set and place of the project's text, then for each of them the per-task pass rates with medians of the cost metrics (malformed tool calls are a total), the pass rate per level, the waits and speeds (medians too), skipped tasks and errors. Two prompt sets on one model are two sections, `## dawg / qwen3.5-4b-q4 / full set` and `… / lean set`, and rows with no set have a section of their own. The same holds for two places of the project's text (`… / full set / project text: note`). Errors count as failures in the pass rate but are left out of the cost medians. The output depends only on the rows, so it is stable and diffable.
 
 ### How to read the waits
 
 - **The first read is what a person waits for at the start of a chat.** Later requests find most of their prompt in the cache. `first_token_ms` is that wait as the agent saw it, and `first_answer_ms` adds the model's reasoning.
-- **Reading and generating speeds belong to the machine** (with its model file, build and settings). **Pass rates belong to the model and its prompt set.** So compare two prompt sets on the same machine and the same model.
+- **Reading and generating speeds belong to the machine** (with its model file, build and settings). **Pass rates belong to the model and its prompt set.** So compare two prompt sets on the same machine and the same model, and two places of the project's text with the same prompt set too.
+- **No task has an instruction file yet**, so `--project-text` moves little. With the full set only the memory folder changes place; with the lean set, which has no memory, every request is the same with `start` and `note`. To compare how well a model follows a project's instructions from each place, the suite needs tasks with a `CLAUDE.md` whose check looks at whether it was followed.
 - A machine that is too slow for the time limits measures itself, not the model: its runs fail by running out of time. Look at `reason` in the rows, and use `--timeout-scale`.
 - A run that was stopped before its first reply has no `first_token_ms`, and is left out of the median. With many timeouts the real wait is longer than the scoreboard shows.
 
@@ -198,7 +200,7 @@ interface AgentAdapter {
 | `opencode`    | `opencode run --standalone --auto --format json --model dawg-eval/<model> <prompt>`, provider config in `$HOME/.config/opencode/opencode.json` | Unverified |
 | `pi`          | `pi --mode json --no-session --provider dawg-eval --model <model> <prompt>`, `models.json` in `$PI_CODING_AGENT_DIR` | Unverified |
 | `claude-code` | `claude -p <prompt> --output-format stream-json --verbose --model <model> --dangerously-skip-permissions` with `ANTHROPIC_BASE_URL` / `ANTHROPIC_AUTH_TOKEN` | Unverified |
-| `dawg`        | `node packages/cli/src/main.ts -p <prompt> --output-format stream-json --model <model> --endpoint <proxy> --permission-mode bypassPermissions --max-turns 200 --cwd <workspace>` from this checkout, with the dummy key in `DAWG_API_KEY` and `DAWG_HOME=<artefacts>/dawg-home`; `--effort` and `--prompt-set` are added when given | Tested end to end (mock model) |
+| `dawg`        | `node packages/cli/src/main.ts -p <prompt> --output-format stream-json --model <model> --endpoint <proxy> --permission-mode bypassPermissions --max-turns 200 --cwd <workspace>` from this checkout, with the dummy key in `DAWG_API_KEY` and `DAWG_HOME=<artefacts>/dawg-home`; `--effort`, `--prompt-set` and `--project-text` are added when given | Tested end to end (mock model) |
 
 `dawg` is tested by `runner/src/adapters/dawg.test.ts`: the runner, the recording proxy and the CLI run a fixture task against the scripted mock model and the task passes. Its unattended freedom matches the other harnesses: bypass mode inside the throwaway workspace, where deny rules from settings still apply.
 

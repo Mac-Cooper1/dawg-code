@@ -77,15 +77,16 @@ describe("runSuite with the built-in adapters", () => {
     expect(existsSync(join(art, "setup.stdout.log"))).toBe(true);
   });
 
-  test("rows carry the prompt set and the task's level", async () => {
+  test("rows carry the prompt set, the place of the project's text and the task's level", async () => {
     const tasks = [loadTask(join(TASKS, "edit-greeting")), loadTask(join(TASKS, "needs-mcp"))];
     const adapter = { ...createAdapter("noop"), features: new Set<string>() };
-    const res = await runSuite(opts({ adapter, tasks, promptSet: "lean" }));
+    const res = await runSuite(opts({ adapter, tasks, promptSet: "lean", projectText: "note" }));
     const { rows } = readResultFiles([res.resultsFile as string]);
     // A skipped task's row is told apart in the same way.
-    expect(rows.map((r) => [r.task, r.status, r.prompt_set, r.level]).sort()).toEqual([
-      ["edit-greeting", "fail", "lean", 2],
-      ["needs-mcp", "skipped", "lean", 3],
+    const told = rows.map((r) => [r.task, r.status, r.prompt_set, r.project_text, r.level]);
+    expect(told.sort()).toEqual([
+      ["edit-greeting", "fail", "lean", "note", 2],
+      ["needs-mcp", "skipped", "lean", "note", 3],
     ]);
   });
 
