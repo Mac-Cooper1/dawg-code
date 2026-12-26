@@ -1,0 +1,99 @@
+{
+  "what": "Tool calls in the two coding runs, from each run's event transcript: how many there were, how many did not succeed, and how many named a /workspace folder, which does not exist on this machine. The failing test run in fix-one-line-bug is one of the calls that did not succeed in each set; it is what the task expects.",
+  "lean": {
+    "calls": 28,
+    "not_successful": 2,
+    "named_workspace": 1,
+    "named_workspace_and_failed": 1,
+    "tasks": {
+      "add-default-parameter": {
+        "calls": 4,
+        "not_successful": [],
+        "named_workspace": []
+      },
+      "change-json-value": {
+        "calls": 2,
+        "not_successful": [],
+        "named_workspace": []
+      },
+      "change-value-in-two-files": {
+        "calls": 6,
+        "not_successful": [],
+        "named_workspace": []
+      },
+      "create-small-module": {
+        "calls": 2,
+        "not_successful": [],
+        "named_workspace": []
+      },
+      "fix-one-line-bug": {
+        "calls": 6,
+        "not_successful": ["Bash"],
+        "named_workspace": []
+      },
+      "fix-syntax-error": {
+        "calls": 4,
+        "not_successful": ["Read"],
+        "named_workspace": ["Read"]
+      },
+      "note-one-fact": {
+        "calls": 2,
+        "not_successful": [],
+        "named_workspace": []
+      },
+      "run-script-save-output": {
+        "calls": 2,
+        "not_successful": [],
+        "named_workspace": []
+      }
+    }
+  },
+  "full": {
+    "calls": 32,
+    "not_successful": 5,
+    "named_workspace": 4,
+    "named_workspace_and_failed": 4,
+    "tasks": {
+      "add-default-parameter": {
+        "calls": 4,
+        "not_successful": [],
+        "named_workspace": []
+      },
+      "change-json-value": {
+        "calls": 2,
+        "not_successful": [],
+        "named_workspace": []
+      },
+      "change-value-in-two-files": {
+        "calls": 6,
+        "not_successful": [],
+        "named_workspace": []
+      },
+      "create-small-module": {
+        "calls": 5,
+        "not_successful": ["Write", "Write"],
+        "named_workspace": ["Write", "Write"]
+      },
+      "fix-one-line-bug": {
+        "calls": 8,
+        "not_successful": ["Bash", "Read", "Glob"],
+        "named_workspace": ["Read", "Glob"]
+      },
+      "fix-syntax-error": {
+        "calls": 3,
+        "not_successful": [],
+        "named_workspace": []
+      },
+      "note-one-fact": {
+        "calls": 2,
+        "not_successful": [],
+        "named_workspace": []
+      },
+      "run-script-save-output": {
+        "calls": 2,
+        "not_successful": [],
+        "named_workspace": []
+      }
+    }
+  }
+}

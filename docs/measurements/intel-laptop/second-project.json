@@ -1,0 +1,34 @@
+[
+  {
+    "prompt_set": "full",
+    "saved_start_of_the_first_project": "not used",
+    "restore_ms": null,
+    "start_tokens": 9572,
+    "start_read_s": 435.2,
+    "new_start_saved_mb": 524.7,
+    "request_prompt_tokens": 9760,
+    "request_cached_tokens": 9561,
+    "first_reasoning_s": 447.7,
+    "first_text_s": 453.4,
+    "turn_s": 453.8,
+    "saved_starts_after": 2,
+    "saved_starts_mb_after": 1049.3,
+    "reply": "Hi!"
+  },
+  {
+    "prompt_set": "lean",
+    "saved_start_of_the_first_project": "restored",
+    "restore_ms": 442,
+    "start_tokens": 5295,
+    "start_read_s": null,
+    "new_start_saved_mb": null,
+    "request_prompt_tokens": 5484,
+    "request_cached_tokens": 5284,
+    "first_reasoning_s": 12.3,
+    "first_text_s": 19,
+    "turn_s": 19.4,
+    "saved_starts_after": 1,
+    "saved_starts_mb_after": 384.4,
+    "reply": "Hi!"
+  }
+]

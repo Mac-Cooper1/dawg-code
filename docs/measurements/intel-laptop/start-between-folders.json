@@ -1,0 +1,199 @@
+{
+  "what": "The start of a session in different project folders: what is the same, and what llama-server b12359 reused of it with qwen3.5-4b-q4. Each task of the coding runs has a folder and a data folder of its own.",
+  "first_request_in_two_folders": {
+    "how": "dawg -p with --prompt-set <set> in two new folders, against the scripted test model; the two first requests compared byte by byte",
+    "full": {
+      "system_chars": 8593,
+      "system_same": false,
+      "system_differs_at_char": 6715,
+      "system_differs_in_section": "Memory",
+      "system_differs_at_share": 0.781,
+      "tools": 21,
+      "tools_chars": 29066,
+      "tools_same": true
+    },
+    "lean": {
+      "system_chars": 6208,
+      "system_same": true,
+      "system_differs_at_char": null,
+      "system_differs_in_section": null,
+      "system_differs_at_share": null,
+      "tools": 10,
+      "tools_chars": 14410,
+      "tools_same": true
+    }
+  },
+  "coding_runs": {
+    "how": "the first model request of each task, from the recording proxy; 'same as the task before' is the server's f_sim_best for that request times its prompt tokens",
+    "lean": [
+      {
+        "task": "add-default-parameter",
+        "first_prompt_tokens": 5550,
+        "cached_tokens": 0,
+        "read_tokens": 5550,
+        "read_s": 296.4,
+        "same_as_task_before_share": null,
+        "same_as_task_before_tokens": null
+      },
+      {
+        "task": "change-json-value",
+        "first_prompt_tokens": 5526,
+        "cached_tokens": 5034,
+        "read_tokens": 492,
+        "read_s": 31.4,
+        "same_as_task_before_share": 0.968,
+        "same_as_task_before_tokens": 5349
+      },
+      {
+        "task": "change-value-in-two-files",
+        "first_prompt_tokens": 5539,
+        "cached_tokens": 5034,
+        "read_tokens": 505,
+        "read_s": 32.3,
+        "same_as_task_before_share": 0.966,
+        "same_as_task_before_tokens": 5351
+      },
+      {
+        "task": "create-small-module",
+        "first_prompt_tokens": 5566,
+        "cached_tokens": 5034,
+        "read_tokens": 532,
+        "read_s": 32.3,
+        "same_as_task_before_share": 0.961,
+        "same_as_task_before_tokens": 5349
+      },
+      {
+        "task": "fix-one-line-bug",
+        "first_prompt_tokens": 5529,
+        "cached_tokens": 5034,
+        "read_tokens": 495,
+        "read_s": 30.8,
+        "same_as_task_before_share": 0.968,
+        "same_as_task_before_tokens": 5352
+      },
+      {
+        "task": "fix-syntax-error",
+        "first_prompt_tokens": 5523,
+        "cached_tokens": 5034,
+        "read_tokens": 489,
+        "read_s": 30.4,
+        "same_as_task_before_share": 0.969,
+        "same_as_task_before_tokens": 5352
+      },
+      {
+        "task": "note-one-fact",
+        "first_prompt_tokens": 5536,
+        "cached_tokens": 5034,
+        "read_tokens": 502,
+        "read_s": 31.7,
+        "same_as_task_before_share": 0.966,
+        "same_as_task_before_tokens": 5348
+      },
+      {
+        "task": "run-script-save-output",
+        "first_prompt_tokens": 5522,
+        "cached_tokens": 5034,
+        "read_tokens": 488,
+        "read_s": 30.3,
+        "same_as_task_before_share": 0.969,
+        "same_as_task_before_tokens": 5351
+      }
+    ],
+    "full": [
+      {
+        "task": "add-default-parameter",
+        "first_prompt_tokens": 9873,
+        "cached_tokens": 0,
+        "read_tokens": 9873,
+        "read_s": 459.7,
+        "same_as_task_before_share": null,
+        "same_as_task_before_tokens": null
+      },
+      {
+        "task": "change-json-value",
+        "first_prompt_tokens": 9851,
+        "cached_tokens": 0,
+        "read_tokens": 9851,
+        "read_s": 439.8,
+        "same_as_task_before_share": 0.927,
+        "same_as_task_before_tokens": 9132
+      },
+      {
+        "task": "change-value-in-two-files",
+        "first_prompt_tokens": 9865,
+        "cached_tokens": 0,
+        "read_tokens": 9865,
+        "read_s": 442.1,
+        "same_as_task_before_share": 0.926,
+        "same_as_task_before_tokens": 9135
+      },
+      {
+        "task": "create-small-module",
+        "first_prompt_tokens": 9889,
+        "cached_tokens": 0,
+        "read_tokens": 9889,
+        "read_s": 443.4,
+        "same_as_task_before_share": 0.924,
+        "same_as_task_before_tokens": 9137
+      },
+      {
+        "task": "fix-one-line-bug",
+        "first_prompt_tokens": 9854,
+        "cached_tokens": 0,
+        "read_tokens": 9854,
+        "read_s": 444.6,
+        "same_as_task_before_share": 0.927,
+        "same_as_task_before_tokens": 9135
+      },
+      {
+        "task": "fix-syntax-error",
+        "first_prompt_tokens": 9845,
+        "cached_tokens": 0,
+        "read_tokens": 9845,
+        "read_s": 440.8,
+        "same_as_task_before_share": 0.928,
+        "same_as_task_before_tokens": 9136
+      },
+      {
+        "task": "note-one-fact",
+        "first_prompt_tokens": 9859,
+        "cached_tokens": 0,
+        "read_tokens": 9859,
+        "read_s": 444.9,
+        "same_as_task_before_share": 0.927,
+        "same_as_task_before_tokens": 9139
+      },
+      {
+        "task": "run-script-save-output",
+        "first_prompt_tokens": 9849,
+        "cached_tokens": 0,
+        "read_tokens": 9849,
+        "read_s": 441.4,
+        "same_as_task_before_share": 0.928,
+        "same_as_task_before_tokens": 9140
+      }
+    ]
+  },
+  "checkpoints": {
+    "how": "where the server could go back to: from its log of the full-set run, and from the cached counts above",
+    "lean": {
+      "first_task_first_prompt_tokens": 5550,
+      "cached_by_each_later_task": 5034,
+      "tokens_before_the_end": 516
+    },
+    "full_first_task": {
+      "first_prompt_tokens": 9873,
+      "reading_pauses_at_tokens": [2048, 4096, 6144, 8192, 9357, 9607, 9753, 9804, 9869],
+      "first_pause_after_the_batches": 9357,
+      "tokens_before_the_end": 516
+    },
+    "logged_checkpoint": {
+      "log_line": "erasing old context checkpoint (pos_min = 9337, pos_max = 9337, n_tokens = 9338, size = 50.251 MiB)",
+      "n_tokens": 9338,
+      "size_mib": 50.251,
+      "during_task": "fix-one-line-bug",
+      "that_task_first_prompt_tokens": 9854,
+      "tokens_before_the_end": 516
+    }
+  }
+}
