@@ -245,6 +245,7 @@ Zero matches returns the closest region of the file with a short diff against `o
 - To say that the folder is wanted: for a relative path, give the full absolute path or make the folder first; for an absolute one, make the folder first.
 - A missing file's message (`Read`, `Edit`, `NotebookEdit`, `LSP`) offers that reading right after the path taken as relative to a working directory, then the longest ending of the path that is a file in a working directory, then what it offered before.
 - `Glob` and `Grep` name the working directory when a search path of this kind does not exist.
+- When the folders of a new file cannot be made (a made-up `/workspace`, whatever the project's own folder is called), the answer says which folder is missing. For a path outside the working directories it adds the ending of the path that leads into a folder a working directory has ("Did you mean …?"), or failing that the working directory. Before, this came back as the system's own words: `ENOENT: no such file or directory, mkdir '/workspace'`.
 
 ### Permissions
 

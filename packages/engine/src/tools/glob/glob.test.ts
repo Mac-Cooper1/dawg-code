@@ -156,6 +156,13 @@ describe("Glob", () => {
     expect(text(await run({ pattern: "*.ts", path: "nowhere" }))).toBe(
       `The directory ${path.join(root, "nowhere")} does not exist.`,
     );
+    // A folder made up for the project, whatever the project's own folder is called.
+    expect(text(await run({ pattern: "*.ts", path: "/dawg-no-such-root" }))).toBe(
+      `The directory /dawg-no-such-root does not exist. The working directory is ${root}. Leave path out to search it.`,
+    );
+    expect(text(await run({ pattern: "*.ts", path: "/dawg-no-such-root/src" }))).toBe(
+      `The directory /dawg-no-such-root/src does not exist. Did you mean ${root}/src?`,
+    );
   });
 
   it("reports a missing or non-directory search path as an error", async () => {

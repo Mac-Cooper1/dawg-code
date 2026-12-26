@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  madeUpFolderHint,
   newFileRefusal,
   newFolderNote,
   repeatedFolderToBe,
@@ -406,6 +407,40 @@ describe("a shortened working directory on disk", () => {
     });
   });
 
+  describe("madeUpFolderHint", () => {
+    it("offers the ending of the path that leads into a folder the working directory has", async () => {
+      const { cwd, unique, folders } = await project();
+      // A folder the model made up for the project, whatever the project's own folder is called.
+      expect(await madeUpFolderHint("/workspace/src/new.ts", folders)).toBe(
+        `\nDid you mean ${cwd}/src/new.ts?`,
+      );
+      expect(await madeUpFolderHint("/home/someone/project/pkg/deep/new.py", folders)).toBe(
+        `\nDid you mean ${cwd}/pkg/deep/new.py?`,
+      );
+      // The working directory's own end: that reading, also for a file at its top.
+      expect(await madeUpFolderHint(`/${unique}/code/app/new.ts`, folders)).toBe(
+        `\nDid you mean ${cwd}/new.ts?`,
+      );
+    });
+
+    it("names the working directory when nothing says where the file was meant to go", async () => {
+      const { cwd, folders } = await project();
+      expect(await madeUpFolderHint("/workspace/new.ts", folders)).toBe(
+        `\nThe working directory is ${cwd}.`,
+      );
+      expect(await madeUpFolderHint("/workspace/fresh/new.ts", folders)).toBe(
+        `\nThe working directory is ${cwd}.`,
+      );
+    });
+
+    it("says nothing for a relative path, or one inside a working directory", async () => {
+      const { cwd, folders } = await project();
+      expect(await madeUpFolderHint("fresh/src/new.ts", folders)).toBe("");
+      expect(await madeUpFolderHint(path.join(cwd, "fresh/src/new.ts"), folders)).toBe("");
+      expect(await madeUpFolderHint("/workspace/../src/new.ts", folders)).toBe("");
+    });
+  });
+
   describe("searchPathHint", () => {
     it("names the working directory for a path that is only its end", async () => {
       const { cwd, unique, folders } = await project();
@@ -424,11 +459,28 @@ describe("a shortened working directory on disk", () => {
       expect(await searchPathHint("/app/nowhere", folders)).toBe("");
     });
 
+    it("names the working directory for a folder that was made up for the project", async () => {
+      // An absolute path whose first folder does not exist at all, whatever the project is called.
+      const { cwd, folders } = await project();
+      expect(await searchPathHint("/dawg-no-such-root", folders)).toBe(
+        ` The working directory is ${cwd}. Leave path out to search it.`,
+      );
+      expect(await searchPathHint("/dawg-no-such-root/src", folders)).toBe(
+        ` Did you mean ${cwd}/src?`,
+      );
+      expect(await searchPathHint("/dawg-no-such-root/x/src/main.ts", folders)).toBe(
+        ` Did you mean ${cwd}/src/main.ts?`,
+      );
+    });
+
     it("says nothing for any other path", async () => {
-      const { folders } = await project();
+      const { cwd, folders } = await project();
       expect(await searchPathHint("nowhere", folders)).toBe("");
-      expect(await searchPathHint("/nowhere/at/all", folders)).toBe("");
       expect(await searchPathHint("", folders)).toBe("");
+      // A real folder elsewhere, a missing folder in one, and a missing folder in the project.
+      expect(await searchPathHint("/tmp", folders)).toBe("");
+      expect(await searchPathHint("/tmp/dawg-no-such-folder/src", folders)).toBe("");
+      expect(await searchPathHint(path.join(cwd, "nowhere"), folders)).toBe("");
     });
 
     it("names an added working directory", async () => {
@@ -437,7 +489,8 @@ describe("a shortened working directory on disk", () => {
       expect(await searchPathHint("/lib", both)).toBe(
         " Did you mean the working directory /srv/shared/lib?",
       );
-      expect(await searchPathHint("/lib", folders)).toBe("");
+      // Without that directory the name means nothing here ("shared" is no folder at the root).
+      expect(await searchPathHint("shared/lib", folders)).toBe("");
     });
 
     it("looks in every working directory with that end for the folder", async () => {

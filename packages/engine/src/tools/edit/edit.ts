@@ -8,7 +8,6 @@ import {
   describeFsError,
   displayLines,
   encodeText,
-  errorCode,
   fileTracker,
   formatBytes,
   formatNumberedLines,
@@ -26,7 +25,13 @@ import {
   splitModelLines,
   writeWholeFile,
 } from "../files/index.ts";
-import { directoryMessage, errorResult, missingFileMessage, textParts } from "../files/messages.ts";
+import {
+  cannotMakeFoldersMessage,
+  directoryMessage,
+  errorResult,
+  missingFileMessage,
+  textParts,
+} from "../files/messages.ts";
 import { describeRegionDifferences, findClosestRegion } from "./closest.ts";
 import { describeIndentStyle } from "./indent.ts";
 import { type Differences, FileText, type MatchPlan, type MatchStep, planEdit } from "./match.ts";
@@ -241,12 +246,8 @@ async function createFile(
     // Phase 6, milestone 3: a dawg's through its sandbox.
     await makeParents(ctx, path.dirname(filePath));
   } catch (error) {
-    const code = errorCode(error);
-    if (code === "EEXIST" || code === "ENOTDIR") {
-      return errorResult(
-        `Cannot create ${filePath}: part of its directory path is a file, not a directory.`,
-      );
-    }
+    const said = await cannotMakeFoldersMessage(error, filePath, input.file_path, ctx);
+    if (said !== null) return errorResult(said);
     throw error;
   }
   ctx.signal.throwIfAborted();

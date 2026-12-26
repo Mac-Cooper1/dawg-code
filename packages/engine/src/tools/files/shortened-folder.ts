@@ -225,20 +225,87 @@ export function newFolderNote(reading: ShortenedFolder | null, folders: Folders)
 }
 
 /**
+ * What to add when the folders of a new file could not be made, for an absolute path outside
+ * every working directory: the path that was most likely meant, or failing that the working
+ * directory. Empty for any other path.
+ *
+ * `/workspace/notes/a.txt` where no `/workspace` can be made most likely means `notes/a.txt` in
+ * the working directory, whatever that directory is called: the longest ending of the path that
+ * leads into a folder a working directory has.
+ */
+export async function madeUpFolderHint(input: string, folders: Folders): Promise<string> {
+  const parts = outsideParts(input, folders);
+  if (parts === null) return "";
+  const reading = await readingOnDisk(input, folders);
+  if (reading !== null && reading.rest.length > 0) return `\nDid you mean ${reading.meant}?`;
+  for (let from = 1; from < parts.length - 1; from++) {
+    const into = parts[from];
+    if (into === undefined) continue;
+    for (const dir of workingDirectoriesOf(folders)) {
+      if (await isDirectory(path.join(dir, into))) {
+        return `\nDid you mean ${path.join(dir, ...parts.slice(from))}?`;
+      }
+    }
+  }
+  return `\nThe working directory is ${path.resolve(folders.cwd)}.`;
+}
+
+/**
  * What to add to "<path> does not exist" for a folder or file to search in: the working directory
  * the path most likely means. Empty when the path does not look like one.
+ *
+ * Besides a working directory's end ("/app", "code/app/src"), that is an absolute path whose
+ * first folder does not exist at all: a folder made up for the project ("/workspace/src").
  */
 export async function searchPathHint(input: string, folders: Folders): Promise<string> {
+  const cwd = path.resolve(folders.cwd);
   const readings = shortenedFolders(input, folders.cwd, folders.workingDirectories);
   for (const reading of readings) {
     if (reading.rest.length === 0) {
-      return reading.workingDirectory === path.resolve(folders.cwd)
+      return reading.workingDirectory === cwd
         ? ` Did you mean the working directory, ${reading.workingDirectory}? Leave path out to search it.`
         : ` Did you mean the working directory ${reading.workingDirectory}?`;
     }
     if (await exists(reading.meant)) return ` Did you mean ${reading.meant}?`;
   }
-  return "";
+  if (readings.length > 0) return "";
+  const outside = outsideParts(input, folders);
+  const first = outside?.[0];
+  if (outside === null || first === undefined || (await exists(path.join("/", first)))) return "";
+  for (let from = 1; from < outside.length; from++) {
+    for (const dir of workingDirectoriesOf(folders)) {
+      const candidate = path.join(dir, ...outside.slice(from));
+      if (await exists(candidate)) return ` Did you mean ${candidate}?`;
+    }
+  }
+  return ` The working directory is ${cwd}. Leave path out to search it.`;
+}
+
+/** `cwd` and the added directories, resolved, `cwd` first and each once. */
+function workingDirectoriesOf(folders: Folders): string[] {
+  const all = [path.resolve(folders.cwd)];
+  for (const dir of folders.workingDirectories) {
+    const resolved = path.resolve(dir);
+    if (!all.includes(resolved)) all.push(resolved);
+  }
+  return all;
+}
+
+/**
+ * The segments of an absolute path that lies outside every working directory, or null for any
+ * other path (a relative one, one inside a working directory, one that climbs with "..").
+ */
+function outsideParts(input: string, folders: Folders): string[] | null {
+  if (path.sep !== "/") return null;
+  const cleaned = cleanToolPath(input);
+  if (!path.isAbsolute(cleaned)) return null;
+  const parts = cleaned.split("/").filter((part) => part !== "" && part !== ".");
+  if (parts.includes("..")) return null;
+  const whole = `/${parts.join("/")}`;
+  const inside = workingDirectoriesOf(folders).some(
+    (dir) => whole === dir || whole.startsWith(`${dir}/`),
+  );
+  return inside ? null : parts;
 }
 
 async function isDirectory(p: string): Promise<boolean> {

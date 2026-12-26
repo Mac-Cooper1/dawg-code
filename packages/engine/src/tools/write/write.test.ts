@@ -262,6 +262,40 @@ describe("Write", () => {
     );
   });
 
+  it("says which folder could not be made, and where the file was most likely meant to go", async () => {
+    // A folder outside the working directory that cannot be made: a made-up /workspace is the
+    // usual one, a folder inside one that cannot be written to stands in for it here.
+    const { dir, ctx } = await setup();
+    const project = path.join(dir, "project");
+    await mkdir(path.join(project, "notes"), { recursive: true });
+    await mkdir(path.join(dir, "locked"));
+    await chmod(path.join(dir, "locked"), 0o555);
+    const inside = { ...ctx, cwd: project, workingDirectories: [project] };
+    const out = await writeTool.execute(
+      { file_path: path.join(dir, "locked/workspace/notes/a.txt"), content: "x" },
+      inside,
+    );
+    const top = await writeTool.execute(
+      { file_path: path.join(dir, "locked/workspace/a.txt"), content: "x" },
+      inside,
+    );
+    await chmod(path.join(dir, "locked"), 0o755);
+    expect(out.isError).toBe(true);
+    expect(text(out, dir)).toBe(
+      [
+        "Permission denied: cannot write <dir>/locked/workspace/notes/a.txt.",
+        "Did you mean <dir>/project/notes/a.txt?",
+      ].join("\n"),
+    );
+    expect(text(top, dir)).toBe(
+      [
+        "Permission denied: cannot write <dir>/locked/workspace/a.txt.",
+        "The working directory is <dir>/project.",
+      ].join("\n"),
+    );
+    expect(await readdir(path.join(dir, "locked"))).toEqual([]);
+  });
+
   it("reports the resolved path as an edit for permission checks", async () => {
     const { dir, ctx } = await setup();
     expect(writeTool.permission({ file_path: "out/x.txt", content: "" }, ctx)).toEqual({

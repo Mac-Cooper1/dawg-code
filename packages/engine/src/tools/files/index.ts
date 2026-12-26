@@ -28,6 +28,7 @@ export {
 export { cleanToolPath, resolveToolPath } from "./paths.ts";
 export { type ScanOptions, type ScanResult, scanTextFile } from "./scan.ts";
 export {
+  madeUpFolderHint,
   newFileRefusal,
   newFolderNote,
   repeatedFolderToBe,

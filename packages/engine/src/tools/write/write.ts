@@ -10,7 +10,6 @@ import {
   describeFsError,
   describeRanges,
   encodeText,
-  errorCode,
   fileTracker,
   hashBytes,
   LINE_NUMBER_SEPARATOR,
@@ -28,7 +27,7 @@ import {
   type TextEncodingName,
   writeWholeFile,
 } from "../files/index.ts";
-import { errorResult, textParts } from "../files/messages.ts";
+import { cannotMakeFoldersMessage, errorResult, textParts } from "../files/messages.ts";
 
 export interface WriteInput {
   file_path: string;
@@ -200,12 +199,8 @@ async function writePath(
       // Phase 6, milestone 3: a dawg's through its sandbox.
       await makeParents(ctx, parent);
     } catch (error) {
-      const code = errorCode(error);
-      if (code === "EEXIST" || code === "ENOTDIR") {
-        return errorResult(
-          `Cannot create ${filePath}: part of its directory path is a file, not a directory.`,
-        );
-      }
+      const said = await cannotMakeFoldersMessage(error, filePath, input.file_path, ctx);
+      if (said !== null) return errorResult(said);
       throw error;
     }
   }

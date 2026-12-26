@@ -323,6 +323,10 @@ describe("Grep file selection", () => {
     expect(text(await run({ pattern: "needle", path: `${short}/src` }))).toBe(
       `The path ${short}/src does not exist. Did you mean ${root}/src?`,
     );
+    // A folder made up for the project, whatever the project's own folder is called.
+    expect(text(await run({ pattern: "needle", path: "/dawg-no-such-root" }))).toBe(
+      `The path /dawg-no-such-root does not exist. The working directory is ${root}. Leave path out to search it.`,
+    );
   });
 
   it("says how to get ripgrep when it cannot be found", async () => {
