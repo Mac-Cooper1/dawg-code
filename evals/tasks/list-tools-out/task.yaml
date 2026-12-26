@@ -1,0 +1,10 @@
+id: list-tools-out
+title: Write a script that lists the tools that are out
+prompt: |
+  Which tools are out right now? I need to know for tonight's meeting. Please
+  write a small Python script that reads `data/loans.csv` and prints the name of
+  every tool that has not come back, one per line, in the order of the file and
+  with nothing else. I'll run it from the project root, without arguments.
+tags: [python, create-file, instructions, small]
+level: 1
+timeout_seconds: 600

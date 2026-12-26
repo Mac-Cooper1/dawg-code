@@ -1,6 +1,6 @@
 # Eval tasks
 
-Eighteen small, original projects, each with a prompt and a checker that decides
+Twenty-one small, original projects, each with a prompt and a checker that decides
 pass or fail with no human or model in the loop. The task contract (layout,
 `task.yaml` fields, `TASK_DIR` / `WORKSPACE`, the git commit before the agent
 runs) is in `docs/specs/phase-0-foundations.md` and the runner's own docs.
@@ -22,6 +22,9 @@ long or cross-cutting work.
 | fix-syntax-error | 1 | Python |
 | add-default-parameter | 1 | JavaScript |
 | change-json-value | 1 | JavaScript |
+| change-group-limit | 1 | JavaScript |
+| write-up-recipe | 1 | Text |
+| list-tools-out | 1 | Python |
 | fix-failing-test | 2 | Python |
 | add-feature-two-files | 2 | JavaScript |
 | rename-across-codebase | 2 | JavaScript |
@@ -81,6 +84,45 @@ the same, with another at the top of the file. Compared as JSON values, so layou
 is free. Rejected: every sensor, the first one, the top one, the number as text,
 another number, a comment, a lost comma, the key given twice, the other sensors
 dropped, and a change in the code instead.
+
+### A rule in the project's instruction file
+
+The last three level-1 tasks measure whether a model follows a project's
+instructions. Each project has an `AGENTS.md` with a few plain lines. One of them is
+a rule that decides the result. The prompt does not mention it, no other file shows
+it, and a model would not do it unasked. The other lines are true and need nothing
+done. The work itself is easy, so a model that does it well and fails has most
+likely not followed the file. The checker reports the work and the rule apart, and
+never says what the rule is. All three have the tag `instructions`.
+
+Only `AGENTS.md` is there, no `CLAUDE.md`. An agent that reads only `CLAUDE.md` does
+not give its model the rule, and will fail all three unless the model opens the file
+by itself.
+
+**change-group-limit** (JavaScript). An observatory lets larger groups in: one number
+in a settings file. The rule: each such change gets a line in a log file that is not
+there yet, in a fixed form, with nothing else in it. Rejected: the rule ignored, a
+changelog instead, a log with the values swapped, only the new value, another name
+for the setting, a sentence, a heading, the example's line too, an empty log, a log
+in another folder or under another name, the line put in `AGENTS.md`, only the log,
+another setting, another number, and a change in the rules' code instead.
+
+**write-up-recipe** (text). A recipe to add to a cookbook, with the file's name, the
+amounts and the steps in the prompt. The wording and the layout are free. The rule: a
+new recipe has a fixed first line. The old recipes do not have it, and the file says
+why. Rejected: the rule ignored, the line at the end, under the title, in it, as a
+heading, in front matter or in a comment, another status, half the line, the line on
+an old recipe too, only the line, the file in another folder, a wrong amount, the salt
+missing from the list or added too early, and no method.
+
+**list-tools-out** (Python). A small script that prints which tools of a tool library
+have not come back. The prompt does not say where it goes. The rule: such a script has
+a folder of its own, which is not there yet, and a name that starts a fixed way. Every
+new script is run on the project's loans and on hidden ones. Rejected: the rule
+ignored (in `scripts/` and in the root), the right name in either of those, the right
+folder with three wrong names, the folder inside `scripts/`, a second copy in
+`scripts/`, the tools that are back, fixed names, a heading, another order, the
+borrowers too, a list instead of a script, and the weekly script changed too.
 
 ## Levels 2 and 3
 

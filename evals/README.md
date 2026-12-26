@@ -54,7 +54,7 @@ A task's level says how much it asks for, so that a small model's score can move
 
 | Level | Meaning | Tasks |
 | --- | --- | --- |
-| 1 | One small step a small model should manage: one or two files, one clear change, a handful of tool calls | `note-one-fact`, `fix-one-line-bug`, `create-small-module`, `run-script-save-output`, `change-value-in-two-files`, `fix-syntax-error`, `add-default-parameter`, `change-json-value` |
+| 1 | One small step a small model should manage: one or two files, one clear change, a handful of tool calls | `note-one-fact`, `fix-one-line-bug`, `create-small-module`, `run-script-save-output`, `change-value-in-two-files`, `fix-syntax-error`, `add-default-parameter`, `change-json-value`, `change-group-limit`, `write-up-recipe`, `list-tools-out` |
 | 2 | A real small task | `fix-failing-test`, `add-feature-two-files`, `rename-across-codebase`, `write-and-run-script`, `answer-repo-question`, `edit-with-awkward-whitespace`, `five-step-checklist`, `recover-from-failing-command`, `change-deep-in-long-file` |
 | 3 | Long or cross-cutting work | `long-context-many-files` |
 
@@ -70,6 +70,9 @@ Each level-1 task tests one basic skill:
 | `fix-syntax-error` | Make a broken script run again | The script prints the right labels for its own file and for a hidden one |
 | `add-default-parameter` | Add a parameter with a default, use it in one call | Hidden tests pass: with and without the new parameter, for the call that passes it on and for the call that does not |
 | `change-json-value` | Change one value in a JSON file | The file is valid JSON and its values are the original's with only that one changed, to a number; no other file has changed |
+| `change-group-limit` | Change one number, and follow the project's `AGENTS.md` | Hidden tests find the new limit and every other setting as it was; the rule in `AGENTS.md` for such a change was followed |
+| `write-up-recipe` | Write a short text file, and follow the project's `AGENTS.md` | The recipe has its title, amounts and steps; the rule in `AGENTS.md` for a new recipe was followed; the other recipes are unchanged |
+| `list-tools-out` | Write a small script, and follow the project's `AGENTS.md` | A new script prints the right names for the project's data and for hidden data; the rule in `AGENTS.md` for such a script was followed |
 
 [`tasks/README.md`](tasks/README.md) describes every task and how to try right and wrong answers against its check.
 
@@ -155,7 +158,12 @@ API keys are never written: the runner passes the key's env var _name_ to the pr
 
 - **The first read is what a person waits for at the start of a chat.** Later requests find most of their prompt in the cache. `first_token_ms` is that wait as the agent saw it, and `first_answer_ms` adds the model's reasoning.
 - **Reading and generating speeds belong to the machine** (with its model file, build and settings). **Pass rates belong to the model and its prompt set.** So compare two prompt sets on the same machine and the same model, and two places of the project's text with the same prompt set too.
-- **No task has an instruction file yet**, so `--project-text` moves little. With the full set only the memory folder changes place; with the lean set, which has no memory, every request is the same with `start` and `note`. To compare how well a model follows a project's instructions from each place, the suite needs tasks with a `CLAUDE.md` whose check looks at whether it was followed.
+- **Three tasks measure whether a model follows a project's instructions**: `change-group-limit`, `write-up-recipe` and `list-tools-out`. Each has an `AGENTS.md` with one rule that decides the result and that nothing else shows. To compare the two places of a project's text, run just these with `start` and then with `note` (below). In the other tasks `--project-text` moves little: with the full set only the memory folder changes place, and with the lean set, which has no memory, every request is the same. The three have no `CLAUDE.md`, so an agent that reads only that file will fail them, unless its model opens `AGENTS.md` by itself.
+
+  ```sh
+  node evals/runner/src/cli.ts run --agent dawg --model qwen3.5-4b-q4 --tasks change-group-limit,write-up-recipe,list-tools-out --project-text start
+  node evals/runner/src/cli.ts run --agent dawg --model qwen3.5-4b-q4 --tasks change-group-limit,write-up-recipe,list-tools-out --project-text note
+  ```
 - A machine that is too slow for the time limits measures itself, not the model: its runs fail by running out of time. Look at `reason` in the rows, and use `--timeout-scale`.
 - A run that was stopped before its first reply has no `first_token_ms`, and is left out of the median. With many timeouts the real wait is longer than the scoreboard shows.
 
