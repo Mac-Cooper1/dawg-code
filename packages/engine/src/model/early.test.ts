@@ -173,6 +173,8 @@ describe("an early read", () => {
     await settle();
     expect(w.m.sent.map((s) => [s.request.slot, s.request.maxOutputTokens])).toEqual([[4, 1]]);
     expect([w.scheduler.inUse, w.gate.open, w.told]).toEqual([1, false, [true]]);
+    // The store is told that nobody has asked for anything yet.
+    expect(w.store.asked.map((r) => r.early)).toEqual([true]);
     w.m.sent[0]?.end();
     await read.ended;
     expect([w.scheduler.inUse, w.told, w.store.outcomes]).toEqual([0, [true, false], ["saved"]]);

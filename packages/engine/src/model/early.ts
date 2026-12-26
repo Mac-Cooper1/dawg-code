@@ -3,7 +3,8 @@
  * session's start is put on a slot as soon as the session is open, while the person still types.
  * What is done with it is the server's store's rule, as before any request (./starts.ts):
  * restored, or read alone and saved. The first turn then finds it ready, or waits only for what
- * is left.
+ * is left. On a slot that has carried a request since the model was loaded the store does nothing:
+ * the person may never use the new session, and the slot's conversation would be lost for it.
  *
  * - It holds a slot from the scheduler as one of its session's requests would, and the gate knows
  *   of it as foreground work. It sends no conversation request.
@@ -99,7 +100,7 @@ export class EarlyRead {
    * read, and the request takes a slot as usual (null).
    */
   async *join(request: ModelRequest): AsyncGenerator<ModelStreamEvent, SlotLease | null> {
-    if (this.#lease === null || this.#startOf(request, 0) !== this.#start) {
+    if (this.#lease === null || this.#startOf(request, 0).start !== this.#start) {
       await this.stop();
       return null;
     }
@@ -141,7 +142,7 @@ export class EarlyRead {
       });
       const request = await Promise.race([this.#options.request(), stopped]);
       if (request === null) return;
-      const start = this.#startOf(request, 0);
+      const { start } = this.#startOf(request, 0);
       // Too short to be worth a file, so it is not worth a slot either.
       if (start === null) return;
       this.#start = start;
@@ -152,6 +153,7 @@ export class EarlyRead {
       await prepareStart(client, starts, request, {
         slot: this.#lease.slot,
         start,
+        early: true,
         signal,
         onReading: (reading) => this.#options.onReading(reading),
         onProgress: (event) => {

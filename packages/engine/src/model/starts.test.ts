@@ -16,6 +16,7 @@ import {
   type SavedStarts,
   type StartRequest,
   savedStartClient,
+  withConversation,
 } from "./starts.ts";
 
 const endpoint: Endpoint = {
@@ -214,21 +215,41 @@ describe("the start's text", () => {
     expect(other).not.toBe(await startOf());
   });
 
-  it("a setting that changes in mid-conversation does not have the start read again", async () => {
+  it("says when only a setting has changed in mid-conversation", async () => {
     const s = nothing();
     const client = savedStartClient(model().client, s.saved);
     await drain(client, ask("one"));
     await drain(client, ask("two", { toolChoice: "required" }));
     await drain(client, ask("three", { toolChoice: "required" }));
     await drain(client, ask("four"));
+    // Whoever keeps the starts leaves the conversation's slot as it is then.
+    expect(s.asked.map((r) => r.settingChanged)).toEqual([undefined, true, true, undefined]);
     const [first, second, third, fourth] = s.asked.map((r) => r.start);
-    expect([second, third]).toEqual([null, null]);
-    expect(first).toEqual(expect.any(String));
-    expect(fourth).toBe(first);
-    // New instructions do: nothing of the conversation is left on the slot then.
+    // It is the start all the same, for a slot that holds something else by now.
+    expect(first).not.toBe(second);
+    expect([third, fourth]).toEqual([second, first]);
+    // New instructions are another matter: nothing of the conversation is left on the slot then.
     const messages = [{ role: "system" as const, content: `${SYSTEM.content} And kind.` }];
-    await drain(client, ask("five", { messages }));
+    await drain(client, ask("five", { messages, toolChoice: "required" }));
     expect(s.asked.at(-1)?.start).toContain("And kind.");
+    expect(s.asked.at(-1)?.settingChanged).toBeUndefined();
+  });
+
+  it("goes with the conversation the request says, as it is when the request is sent", async () => {
+    const s = nothing();
+    let current = "a#0";
+    const m = model();
+    const client = withConversation(savedStartClient(m.client, s.saved), () => current);
+    await drain(client, ask("one"));
+    current = "a#1";
+    await drain(client, ask("two"));
+    expect(s.asked.map((r) => r.conversation)).toEqual(["a#0", "a#1"]);
+    // Whoever sends it may tell too, and a start read alone is the conversation's.
+    expect(m.sent.map((r) => r.conversation)).toEqual(["a#0", "a#1"]);
+    // Never an early read, which says so itself.
+    expect(s.asked.map((r) => r.early)).toEqual([undefined, undefined]);
+    await drain(savedStartClient(m.client, s.saved), ask("three"));
+    expect(s.asked.at(-1)).not.toHaveProperty("conversation");
   });
 });
 

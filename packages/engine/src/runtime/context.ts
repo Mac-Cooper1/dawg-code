@@ -65,6 +65,13 @@ export interface EngineContext {
   environment(input: EnvironmentInput): Promise<SessionEnvironment>;
   /** The scheduler of a pool of model slots: one per pool object, shared by every session. */
   slots(pool: SlotPool): SlotScheduler;
+  /**
+   * The conversation each session is in, by session id, for those this engine has opened: what
+   * their slots hold is told apart by it (../model/starts.ts). A session's history between two
+   * compactions is one conversation, and a fork goes on with its parent's. `compactions` is how
+   * many the transcript had by then, which says whether a fork was made from this one's view.
+   */
+  conversations: Map<string, { key: string; compactions: number }>;
   /** Phase 6, milestone 10: when background requests may go, per server (../model/gate.ts). */
   gates: BackgroundGates;
   /** Hands an event to the engine's own listeners. */

@@ -23,9 +23,23 @@ export interface StartRequest {
   /**
    * What the request starts with, the same text whenever the server renders the same. Null when
    * that is not worth a file; the slot carries a request all the same, and whoever keeps the
-   * starts must know, since nothing may be restored over a conversation.
+   * starts must know, since nothing may be restored over the conversation it is in.
    */
   start: string | null;
+  /** `ModelRequest.conversation`: a start is put over another conversation, never over its own. */
+  conversation?: string;
+  /**
+   * The conversation's requests began with this text before, and only a setting is another one
+   * (structured output asking for its call, the effort). Many templates render that the same or at
+   * the end, and on a slot that holds the conversation a start read alone would then cut it off,
+   * to be read again whole.
+   */
+  settingChanged?: boolean;
+  /**
+   * An early read (./early.ts): there is no request yet, so nothing is done on a slot that has
+   * carried one since the model was loaded.
+   */
+  early?: boolean;
   /** Reads the start alone, on the slot. Rejects when that failed or `signal` stopped it. */
   read(): Promise<void>;
   signal?: AbortSignal;
@@ -68,7 +82,7 @@ export function savedStartClient(
         ? client.stream(request)
         : streamPrepared(client, starts, options, request, {
             slot: request.slot,
-            start: startOf(request, request.slot),
+            ...startOf(request, request.slot),
           }),
     countTokens: (request) => client.countTokens(request),
   };
@@ -79,7 +93,7 @@ async function* streamPrepared(
   starts: SavedStarts,
   options: SavedStartOptions,
   request: ModelRequest,
-  on: Pick<StartRequest, "slot" | "start">,
+  on: Pick<StartRequest, "slot" | "start" | "settingChanged">,
 ): AsyncGenerator<ModelStreamEvent> {
   const person = request.signal;
   const stop = new AbortController();
@@ -131,27 +145,38 @@ async function* streamPrepared(
   yield* client.stream(request);
 }
 
+/** `client` with the conversation each request goes on with, read as it is sent. */
+export function withConversation(client: ModelClient, current: () => string): ModelClient {
+  return {
+    get endpoint() {
+      return client.endpoint;
+    },
+    stream: (request) => client.stream({ ...request, conversation: current() }),
+    countTokens: (request) => client.countTokens(request),
+  };
+}
+
 /** Gives the server's starts the chance to put the start of `request` on a slot. */
 export function prepareStart(
   client: ModelClient,
   starts: SavedStarts,
   request: ModelRequest,
-  on: {
-    slot: number;
-    start: string | null;
+  on: Pick<StartRequest, "slot" | "start" | "settingChanged" | "early"> & {
     signal: AbortSignal;
     onReading(reading: boolean): void;
     /** How far the read is. */
     onProgress(event: ModelStreamEvent): void;
   },
 ): ReturnType<SavedStarts["prepare"]> {
-  const { slot, start, signal } = on;
+  const { slot, signal, onReading, onProgress, ...what } = on;
+  const { conversation } = request;
   return starts.prepare({
     slot,
-    start,
+    ...what,
+    ...(conversation === undefined ? {} : { conversation }),
     signal,
-    read: () => readAlone(client, { ...request, slot, signal }, on.onProgress),
-    onState: (state) => on.onReading(state === "reading"),
+    read: () => readAlone(client, { ...request, slot, signal }, onProgress),
+    onState: (state) => onReading(state === "reading"),
   });
 }
 
@@ -161,7 +186,7 @@ export function prepareStart(
  */
 export function startReader(
   client: ModelClient,
-): (request: ModelRequest, slot: number) => string | null {
+): (request: ModelRequest, slot: number) => Pick<StartRequest, "start" | "settingChanged"> {
   let made: { system: string; tools: readonly ToolSchema[]; text: string } | null = null;
   const textOf = (system: string, tools: readonly ToolSchema[]): string => {
     if (made === null || made.system !== system || made.tools !== tools) {
@@ -175,19 +200,16 @@ export function startReader(
   const last = new Map<number, { text: string; start: string }>();
   return (request, slot) => {
     const first = request.messages[0];
-    if (first?.role !== "system") return null;
+    if (first?.role !== "system") return { start: null };
     const text = textOf(first.content, request.tools);
-    if (text.length < MIN_START_CHARS) return null;
+    if (text.length < MIN_START_CHARS) return { start: null };
     const start = `${renderedSettings(request)}\n${text}`;
     const before = last.get(slot);
     if (before?.text === text) {
-      // Only a setting changed in mid-conversation (structured output asking for its call, the
-      // effort). Many templates render that the same or at the end, and a start read alone would
-      // then cut the conversation off the slot, to be read again whole.
-      return before.start === start ? start : null;
+      return before.start === start ? { start } : { start, settingChanged: true };
     }
     last.set(slot, { text, start });
-    return start;
+    return { start };
   };
 }
 

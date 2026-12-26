@@ -46,8 +46,15 @@ interface Fixture {
   /** While set, streams wait for `release()` before replying. */
   hold(): { release(): void };
   logs: string[];
-  /** The stores of saved starts made, what each was asked, and the slots it was told are in use. */
-  stores: { options: StartStoreOptions; asked: StartRequest[]; used: number[] }[];
+  /**
+   * The stores of saved starts made, what each was asked, and the slots it was told are in use, by
+   * which conversation.
+   */
+  stores: {
+    options: StartStoreOptions;
+    asked: StartRequest[];
+    used: [number, string | undefined][];
+  }[];
 }
 
 function endpoint(overrides: Partial<Endpoint> = {}): Endpoint {
@@ -122,7 +129,7 @@ function fixture(options: { grantTimeoutMs?: number; slotSaveDir?: string } = {}
           store.asked.push(request);
           return "none";
         },
-        markUsed: (slot) => store.used.push(slot),
+        markUsed: (slot, conversation) => store.used.push([slot, conversation]),
       };
     },
     ...(options.grantTimeoutMs === undefined ? {} : { grantTimeoutMs: options.grantTimeoutMs }),
@@ -639,7 +646,7 @@ describe("saved starts", () => {
     await connection.starts?.prepare(start);
     // Started again after the start was prepared, and before the request went out.
     f.provider.receive({ type: "models-changed" });
-    const answered = drain(connection.client, { ...ask("hi"), slot: 0 });
+    const answered = drain(connection.client, { ...ask("hi"), slot: 0, conversation: "mine" });
     f.grant(await f.nextRequest(), {
       modelId: QWEN,
       endpoint: launched(2),
@@ -649,7 +656,8 @@ describe("saved starts", () => {
     await answered;
     // Side requests have slots of their own, which nothing is restored into.
     await drain(connection.utility?.client as ModelClient, ask("title"));
-    expect(f.stores.map((s) => s.used)).toEqual([[], [0]]);
+    // It is told whose it is: nothing is to be put over it at the conversation's next request.
+    expect(f.stores.map((s) => s.used)).toEqual([[], [[0, "mine"]]]);
   });
 
   it("no store for a server that is not the bundled runtime, or with the switch off", async () => {

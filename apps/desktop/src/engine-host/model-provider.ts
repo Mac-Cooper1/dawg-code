@@ -421,7 +421,9 @@ export function createParentModelProvider(
       throw toModelError(error);
     }
     // The server may have been started again since the request's start was prepared.
-    if (request.slot !== undefined) storeFor(entry.grant)?.markUsed(request.slot);
+    if (request.slot !== undefined) {
+      storeFor(entry.grant)?.markUsed(request.slot, request.conversation);
+    }
     yield* streamHeld(entry, request);
   }
 

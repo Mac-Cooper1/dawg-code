@@ -256,7 +256,11 @@ but the engine would not know who waits. So the engine schedules slots itself
   (`../model/early.ts`): `createSession` begins it and does not wait for it. It holds a slot as a
   request does, gives way when another session's request has to wait (`SlotRequest.giveWay`), and
   hands its slot to the session's own first request (`ScheduledClientOptions.held`). The session
-  stays "idle" meanwhile, with a message that says so.
+  stays "idle" meanwhile, with a message that says so. On a slot that has carried a request it
+  does nothing.
+- Each request names its conversation (`EngineContext.conversations`), so that the server's saved
+  starts know when a slot turns to another one and put its start there first
+  (`../model/starts.ts`).
 - Titles go through the scheduler of the `utility` pool, so two sessions' titles take turns on
   the title slot too; a session never shows as queued for one.
 - A helper model (a tiny model in a server of its own) can take every side request instead:

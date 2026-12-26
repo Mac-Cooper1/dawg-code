@@ -25,8 +25,16 @@ import { propsSchema } from "./server-info.ts";
  * 1. The start's key covers the model file, the chat template, the llama.cpp build and the start.
  * 2. No file for the key: the start is read alone and saved, and the request reuses what was read.
  * 3. A file, and nothing has run on the slot since the server loaded the model: it is restored.
- * 4. A file, and the slot has carried a request: nothing. The server's own cache handles a change
- *    of conversation, and a restore would throw away what the slot holds.
+ * 4. A file, and the slot holds another conversation than the request's: it is restored too. The
+ *    server could only go back to a checkpoint at the end of the start, and it drops the oldest
+ *    ones: a few large tool results are enough (seen on b12359, 2026-12-25). What the restore
+ *    throws away, the request's own prompt would have.
+ * 5. A file, and the slot holds the request's conversation, or its start with nothing after it:
+ *    nothing.
+ *
+ * An early read is for a session that has no request yet, and may never have one. It takes nobody's
+ * conversation away: it follows the rule only on a slot that has carried no request since the
+ * server loaded the model (its own session's earlier one aside), and does nothing on any other.
  *
  * The model is loaded at launch, and again after the server's own idle unload
  * (`--sleep-idle-seconds`), which empties every slot. So after a quiet time on a slot the server
@@ -70,6 +78,19 @@ export interface StartRequest {
    * same. Null when that is not worth a file: the slot is only noted as used.
    */
   start: string | null;
+  /**
+   * Which conversation the request goes on with: a key that is the same for all that share its
+   * history. Without it the store cannot tell it from another, and restores over nothing.
+   */
+  conversation?: string;
+  /**
+   * The conversation's requests began with the same text before, and only a setting is another
+   * one. On a slot that holds the conversation the start is then left as it is: many templates
+   * render the setting the same or at the end, and a read alone would cut the conversation off.
+   */
+  settingChanged?: boolean;
+  /** An early read: there is no request yet. See the rule above. */
+  early?: boolean;
   /** Reads the start alone on the slot. Rejects when that failed or `signal` stopped it. */
   read(): Promise<void>;
   /**
@@ -86,8 +107,11 @@ export type StartOutcome = "restored" | "saved" | "none";
 export interface StartStore {
   /** Follows the rule above. Never rejects: what goes wrong is logged, and costs only time. */
   prepare(request: StartRequest): Promise<StartOutcome>;
-  /** A request went out on a slot without `prepare`, so nothing may be restored into it. */
-  markUsed(slot: number): void;
+  /**
+   * A request goes out on a slot, prepared by this store or not (its server may be another launch
+   * by now). The slot holds `conversation` from here, or nobody's that the store knows.
+   */
+  markUsed(slot: number, conversation?: string): void;
 }
 
 /**
@@ -103,6 +127,14 @@ const SAVED_START = /^[0-9a-f]{64}\.bin$/;
 
 /** `GET /slots`: on b12359 a slot has an `id_task` once it carried a request since the load. */
 const slotsSchema = z.array(z.object({ id: z.number(), id_task: z.number().optional() }).loose());
+
+/** What a slot holds since the server loaded the model, as far as the requests on it tell. */
+interface Holding {
+  /** Whose request was the last on it; null when that was not said. */
+  conversation: string | null;
+  /** A start and nothing after it: its digest, or null for a part of one. Undefined: more. */
+  onlyStart?: string | null;
+}
 
 /** A start that a request is reading, saving or restoring now. */
 class Underway {
@@ -159,17 +191,22 @@ export function createStartStore(options: StartStoreOptions): StartStore {
   const log = options.log ?? (() => {});
   const clock = options.clock ?? Date.now;
 
-  /** Slots that have carried a request since the server loaded the model. */
-  const used = new Set<number>();
+  /** The slots that have carried a request, or a start, since the server loaded the model. */
+  const used = new Map<number, Holding>();
   /** When each slot was last known to be in use, and when this store was made. */
   const lastUse = new Map<number, number>();
   const made = clock();
-  const markUsed = (slot: number) => {
-    used.add(slot);
+  const holds = (slot: number, holding: Holding) => {
+    used.set(slot, holding);
     lastUse.set(slot, clock());
   };
-  /** Starts, by digest, that have a file, and those given up on until the next launch. */
-  const settled = new Map<string, "saved" | "given-up">();
+  const markUsed = (slot: number, conversation?: string) =>
+    holds(slot, { conversation: conversation ?? null });
+  /**
+   * Starts, by digest, that have a file: found here, or read and saved in this launch. And those
+   * given up on until the next one.
+   */
+  const settled = new Map<string, "found" | "saved" | "given-up">();
   const underway = new Map<string, Underway>();
   /** Set when a slot could not be saved: a full disk would fail the next start's gigabyte too. */
   let off = false;
@@ -324,9 +361,25 @@ export function createStartStore(options: StartStoreOptions): StartStore {
     }
   }
 
+  /** Whether the slot holds the request's conversation, and not only its start. */
+  function holdsConversation({ slot, conversation }: StartRequest): boolean {
+    const held = used.get(slot);
+    if (held === undefined || held.onlyStart !== undefined) return false;
+    return held.conversation === conversation;
+  }
+
+  /** Whether a start with a file is left there: the slot has what it is for, or nobody said. */
+  function isReady(request: StartRequest, id: string): boolean {
+    const held = used.get(request.slot);
+    if (held === undefined) return false;
+    if (request.conversation === undefined || held.onlyStart === id) return true;
+    return holdsConversation(request);
+  }
+
   /** The rule, for a start no other request is working on. */
   async function follow(request: StartRequest, id: string, work: Underway): Promise<StartOutcome> {
     const { slot, signal } = request;
+    const conversation = request.conversation ?? null;
     server ??= readServer().catch((error: unknown) => {
       log(`Starts are not saved, as the server's details could not be read: ${messageOf(error)}`);
       return null;
@@ -343,18 +396,18 @@ export function createStartStore(options: StartStoreOptions): StartStore {
     });
     if (file !== null && !file.isFile()) throw new Error(`${pathOf(key)} is not a plain file`);
     if (file !== null) {
-      if (used.has(slot)) {
-        settled.set(id, "saved");
-        return "none";
-      }
-      const outcome = await restore(slot, key);
+      const outcome = isReady(request, id) ? "kept" : await restore(slot, key);
+      if (outcome === "restored") holds(slot, { conversation, onlyStart: id });
       if (outcome !== "gone") {
-        settled.set(id, "saved");
+        settled.set(id, settled.get(id) ?? "found");
         return outcome === "restored" ? "restored" : "none";
       }
     }
     if (signal?.aborted) return "none";
-    markUsed(slot);
+    // Its file has gone since it was read here. Once in a launch is enough.
+    if (used.has(slot) && settled.get(id) === "saved") return "none";
+    let read = false;
+    holds(slot, { conversation, onlyStart: null });
     work.setReading(true);
     try {
       await request.read().catch((error: unknown) => {
@@ -362,8 +415,11 @@ export function createStartStore(options: StartStoreOptions): StartStore {
         if (!signal?.aborted) throw error;
       });
       if (signal?.aborted) return "none";
+      read = true;
       await save(slot, key);
     } finally {
+      // Said again: whoever sends the read may have marked the slot as carrying a request.
+      holds(slot, { conversation, onlyStart: read ? id : null });
       work.setReading(false);
     }
     settled.set(id, "saved");
@@ -372,12 +428,18 @@ export function createStartStore(options: StartStoreOptions): StartStore {
 
   return {
     async prepare(request) {
-      const { slot, start, signal } = request;
-      const id = start === null || off ? null : createHash("sha256").update(start).digest("hex");
+      const { slot, start, conversation, settingChanged, early, signal } = request;
+      let id = start === null || off ? null : createHash("sha256").update(start).digest("hex");
       if (id !== null && settled.get(id) !== "given-up") await noticeUnload(slot, signal);
+      const held = used.get(slot);
+      if (early && held !== undefined) {
+        // Over its own session's read, of a start that has changed since, it takes nothing away.
+        if (held.onlyStart === undefined || held.conversation !== conversation) return "none";
+      }
+      if (settingChanged && (conversation === undefined || holdsConversation(request))) id = null;
       while (id !== null && !signal?.aborted) {
         const state = settled.get(id);
-        if (state === "given-up" || (state === "saved" && used.has(slot))) break;
+        if (state === "given-up" || (state !== undefined && isReady(request, id))) break;
         const others = underway.get(id);
         if (others !== undefined) {
           await others.wait(request);
@@ -388,8 +450,7 @@ export function createStartStore(options: StartStoreOptions): StartStore {
         underway.set(id, work);
         try {
           const outcome = await follow(request, id, work);
-          // Stopped after a restore: the slot holds a start and no conversation yet.
-          if (!signal?.aborted) markUsed(slot);
+          if (!signal?.aborted && !early) markUsed(slot, conversation);
           return outcome;
         } catch (error) {
           settled.set(id, "given-up");
@@ -400,7 +461,7 @@ export function createStartStore(options: StartStoreOptions): StartStore {
           work.end();
         }
       }
-      if (!signal?.aborted) markUsed(slot);
+      if (!signal?.aborted && !early) markUsed(slot, conversation);
       return "none";
     },
     markUsed,
