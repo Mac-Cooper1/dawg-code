@@ -1,0 +1,126 @@
+name: Re-run jobs that got no runner
+
+# GitHub is short of Mac runners, most of all Apple-silicon ones. A job that gets none is cancelled
+# after 15 minutes or more, and the run then shows as failed although nothing failed. This re-runs
+# those jobs, so nobody has to do it by hand.
+#
+# It re-runs only when every job that did not pass was cancelled for that one reason. If a job
+# really failed, or was cancelled for another reason (a newer push took its place, a person stopped
+# it), it does nothing, and its log says why.
+#
+# GitHub starts this from the copy of the file on main, never from a pull request's copy. It checks
+# out no code. From the event it takes four things about the run that finished: which of the two
+# workflows it was, its id, its attempt number and its result. It takes nothing a pull request
+# can write.
+
+on:
+  workflow_run:
+    workflows: [CI, Smoke]
+    types: [completed]
+
+# So the list of runs shows which run each one looked at.
+run-name: >-
+  ${{ github.event.workflow_run.name }} run ${{ github.event.workflow_run.id }},
+  attempt ${{ github.event.workflow_run.run_attempt }}
+
+permissions:
+  actions: write # read a run's jobs, and re-run them
+  checks: read # read the note GitHub leaves on a job it cancelled
+
+jobs:
+  rerun:
+    name: Re-run jobs that got no runner
+    # A run that passed needs nothing, so the job is skipped.
+    if: >-
+      github.event.workflow_run.conclusion == 'failure' ||
+      github.event.workflow_run.conclusion == 'cancelled'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN_ID: ${{ github.event.workflow_run.id }}
+      RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+    steps:
+      # This step only reads. To try it on a past run from a laptop, save its script to a file and
+      # run it with GH_REPO, RUN_ID and RUN_ATTEMPT set, and GITHUB_OUTPUT=/dev/null.
+      - name: Decide
+        id: decide
+        run: |
+          set -euo pipefail
+
+          # GitHub leaves this note on a job it cancelled because no runner took it.
+          no_runner='The job was not acquired by Runner of type hosted even after multiple attempts'
+          # A run that has had this many attempts is not re-run again, whoever started them.
+          max_attempts=4
+
+          # One line for each job that did not pass: id, result, number of steps it ran, name.
+          # Skipped jobs are left out. A pull request can change a job's name, so every character
+          # that could act as a command in this log becomes "?".
+          jobs="repos/$GH_REPO/actions/runs/$RUN_ID/attempts/$RUN_ATTEMPT/jobs?per_page=100"
+          bad=$(gh api --paginate "$jobs" --jq '
+            .jobs[]
+            | select(.conclusion != "success" and .conclusion != "skipped")
+            | [ .id,
+                (.conclusion // .status),
+                (.steps | length),
+                (.name | gsub("[^A-Za-z0-9 ,()._/+-]"; "?")) ]
+            | @tsv')
+
+          echo "Run $RUN_ID, attempt $RUN_ATTEMPT. Jobs that did not pass:"
+          other_reason=false
+          while IFS=$'\t' read -r id result steps name; do
+            [ -n "$id" ] || continue
+            if [ "$result" != cancelled ]; then
+              echo "  $name: $result. That is not a missing runner."
+              other_reason=true
+            elif [ "$steps" != 0 ]; then
+              # A job that ran steps had a runner. And only a job that never started is sure to
+              # carry no note but GitHub's own: a running job can write any note it likes.
+              echo "  $name: cancelled after it had started. That is not a missing runner."
+              other_reason=true
+            else
+              notes=$(gh api --paginate "repos/$GH_REPO/check-runs/$id/annotations?per_page=100" \
+                --jq '.[].message')
+              case "$notes" in
+                *"$no_runner"*)
+                  echo "  $name: cancelled because GitHub had no runner for it."
+                  ;;
+                *)
+                  echo "  $name: cancelled before it started, but not for lack of a runner."
+                  other_reason=true
+                  ;;
+              esac
+            fi
+          done <<<"$bad"
+
+          rerun=false
+          if [ -z "$bad" ]; then
+            echo "  none"
+            verdict="do nothing. This attempt has no job that failed or was cancelled."
+          elif [ "$other_reason" = true ]; then
+            verdict="do nothing. A job really failed, or was cancelled for another reason."
+          elif [ "$RUN_ATTEMPT" -ge "$max_attempts" ]; then
+            verdict="do nothing. Still no runner after $RUN_ATTEMPT attempts. Re-run it by hand."
+          else
+            verdict="re-run. Every job that did not pass was cancelled for lack of a runner."
+            rerun=true
+          fi
+          echo "::notice::Decision: $verdict"
+          echo "rerun=$rerun" >> "$GITHUB_OUTPUT"
+
+      - name: Re-run the jobs that got no runner
+        if: steps.decide.outputs.rerun == 'true'
+        run: |
+          set -euo pipefail
+
+          # A person may have re-run it in the meantime. Then there is nothing left to do.
+          now=$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID" \
+            --jq '"\(.status), attempt \(.run_attempt)"')
+          if [ "$now" != "completed, attempt $RUN_ATTEMPT" ]; then
+            echo "::notice::Not re-run: the run has moved on. It is now: $now."
+            exit 0
+          fi
+
+          gh run rerun "$RUN_ID" --failed
+          echo "::notice::Asked GitHub to re-run the jobs of run $RUN_ID that did not pass."
