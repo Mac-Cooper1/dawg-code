@@ -304,6 +304,13 @@ describe("Write's refusal of a path that repeats the working directory", () => {
   const end = (dir: string) => `${path.basename(path.dirname(dir))}/${path.basename(dir)}`;
   const refuse = (ctx: ToolContext, file_path: string) =>
     writeTool.refuse?.({ file_path, content: "x\n" }, ctx);
+  /**
+   * The result's text as it is. These paths hold the working directory's own names twice, and
+   * where the temporary folder is two names deep (/tmp/x on Linux) that is its whole path twice:
+   * `text` would turn both into "<dir>".
+   */
+  const plain = (out: ToolOutput) =>
+    out.content.map((p) => (p.type === "text" ? p.text : "")).join("\n");
 
   it("refuses a new file whose path starts with the working directory's end", async () => {
     const { dir, ctx } = await setup();
@@ -347,10 +354,10 @@ describe("Write's refusal of a path that repeats the working directory", () => {
     const out = await writeTool.execute({ file_path: `${end(dir)}/kept.txt`, content: "x\n" }, ctx);
     expect(out.isError).toBeFalsy();
     expect(await readFile(path.join(dir, end(dir), "kept.txt"), "utf8")).toBe("x\n");
-    expect(text(out, dir)).toBe(
+    expect(plain(out)).toBe(
       [
-        `Created <dir>/${end(dir)}/kept.txt (1 line).`,
-        `Note: <dir>/${end(dir)} is a new folder, and it repeats the end of the working directory's own path. If you meant <dir>/kept.txt, write the file there and delete this one.`,
+        `Created ${dir}/${end(dir)}/kept.txt (1 line).`,
+        `Note: ${dir}/${end(dir)} is a new folder, and it repeats the end of the working directory's own path. If you meant ${dir}/kept.txt, write the file there and delete this one.`,
       ].join("\n"),
     );
   });
@@ -362,14 +369,14 @@ describe("Write's refusal of a path that repeats the working directory", () => {
     await mkdir(path.join(dir, first));
     expect(await refuse(ctx, `${end(dir)}/page.tsx`)).toBeNull();
     const out = await writeTool.execute({ file_path: `${end(dir)}/page.tsx`, content: "x\n" }, ctx);
-    expect(text(out, dir)).toBe(
+    expect(plain(out)).toBe(
       [
-        `Created <dir>/${end(dir)}/page.tsx (1 line).`,
-        `Note: <dir>/${end(dir)} is a new folder, and it repeats the end of the working directory's own path. If you meant <dir>/page.tsx, write the file there and delete this one.`,
+        `Created ${dir}/${end(dir)}/page.tsx (1 line).`,
+        `Note: ${dir}/${end(dir)} is a new folder, and it repeats the end of the working directory's own path. If you meant ${dir}/page.tsx, write the file there and delete this one.`,
       ].join("\n"),
     );
     const next = await writeTool.execute({ file_path: `${end(dir)}/layout.tsx`, content: "" }, ctx);
-    expect(text(next, dir)).toBe(`Created <dir>/${end(dir)}/layout.tsx (0 lines).`);
+    expect(plain(next)).toBe(`Created ${dir}/${end(dir)}/layout.tsx (0 lines).`);
   });
 
   it("creates a file in a new folder named as the working directory, and says so once", async () => {

@@ -399,11 +399,13 @@ describe("Edit: input mistakes", () => {
     expect(await refuse({ file_path: "new.txt" })).toBeNull();
     await writeFile(path.join(dir, "main.py"), "x");
     const out = await edit(ctx, { file_path: `${end}/main.py`, old_string: "x", new_string: "y" });
-    expect(text(out, dir)).toBe(
+    // The text as it is: where the temporary folder is two names deep (/tmp/x on Linux), this
+    // path is its whole path twice, and `text` would turn both into "<dir>".
+    expect(out.content.map((p) => (p.type === "text" ? p.text : "")).join("\n")).toBe(
       [
-        `File does not exist: <dir>/${end}/main.py`,
-        `The directory <dir>/${path.dirname(end)} does not exist either.`,
-        "Did you mean <dir>/main.py?",
+        `File does not exist: ${dir}/${end}/main.py`,
+        `The directory ${dir}/${path.dirname(end)} does not exist either.`,
+        `Did you mean ${dir}/main.py?`,
         "To create a new file, use Write.",
       ].join("\n"),
     );
