@@ -1010,20 +1010,37 @@ describe.each([
     await watched(h, rex);
     await looked();
     h.mock.addReplies(...Array.from({ length: 10 }, () => text("Read.")));
+    // The day is full when its three runs have ended and another waits behind them. A run's line is
+    // in the activity a moment before its message leaves the inbox, so the one that waits must be
+    // another run than those.
+    const full = async () => {
+      const ended = new Set((await activityOf(h, rex)).map((line) => line.runId));
+      const waiting = await waitingIn(h, rex);
+      return ended.size >= 3 && waiting.length === 1 && !waiting.some(({ id }) => ended.has(id));
+    };
     let most = 0;
-    for (let i = 0; i < 60; i += 1) {
+    const round = async (i: number) => {
       const names = Array.from({ length: 5 }, (_, n) => `s-${i}-${n}.md`);
       for (const name of names) await writeFile(path.join(folder, name), "x");
       watch.touch(...names);
       h.advanceClock(20_000);
       await h.engine.runner.look();
       most = Math.max(most, (await waitingIn(h, rex)).length);
+    };
+    for (let i = 0; i < 60; i += 1) await round(i);
+    // Then the storm goes on until the day is full. It used to end after those sixty rounds whatever
+    // had come of it. A fast machine fills the day by about the fortieth. But where the first two
+    // runs outlasted the sixty rounds (one write that is slow to reach the disk does it), the third
+    // run was made after the last round, of all that was left: nothing came after it to make a
+    // fourth of, so the day was never full, however long the test waited.
+    // Never so many rounds that the engine's clock, moved 20 seconds in each, leaves the day.
+    const giveUp = Date.now() + 20_000;
+    for (let i = 60; !(await full()); i += 1) {
+      if (i >= 1_000 || Date.now() > giveUp) {
+        throw new Error("timed out waiting for the day to be full");
+      }
+      await round(i);
     }
-    await until(async () =>
-      (await activityOf(h, rex)).length >= 3 && (await waitingIn(h, rex)).length === 1
-        ? true
-        : undefined,
-    );
     await looked();
     expect(most).toBeLessThanOrEqual(1);
     const ended = await activityOf(h, rex);
