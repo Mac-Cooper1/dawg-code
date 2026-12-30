@@ -266,6 +266,16 @@ export interface ToolDefinition<Input> {
    * and must not throw for input that passed the schema.
    */
   permission(input: Input, ctx: ToolProbeContext): PermissionSubject;
+  /**
+   * Added (wrong paths): a reason the call cannot be what was meant, which the tool can tell
+   * before anything runs: a new file whose path starts with a second copy of the working
+   * directory's end (../tools/files/shortened-folder.ts). The call then fails with that text and
+   * nobody is asked to allow it. Null to go on. Asked once, after the rules and the mode have had
+   * their say (a call they deny stays denied), about the model's input or the one a PreToolUse
+   * hook gave the call. An input set later, by a PermissionRequest hook or by the person's own
+   * answer, runs as it is. Must be fast and change nothing; a failure counts as null.
+   */
+  refuse?(input: Input, ctx: ToolProbeContext): Promise<string | null>;
   execute(input: Input, ctx: ToolContext): Promise<ToolOutput>;
   /**
    * Whether a session is offered the tool, asked once when the session opens: the tool list is

@@ -117,7 +117,7 @@ From these runs, and from the source of llama-server b12359 (`tools/server/serve
 
 - **The conversation itself is not kept.** Going back to a chat after another one has used the slot reads that chat's conversation again; only its start is restored. That is the parked conversation caches.
 - **Eight checkpoints to a slot** is our own setting; the server's default is 32. In the task runs the start's checkpoint was gone by request 6 and by request 8 of a chat. On the bundled runtime the restore covers a change of chat. Against an outside server nothing does, and what that server keeps is its own setting. Each checkpoint is about 50 MB with this model.
-- **A wrong relative path can succeed.** `Write` makes the folders a path names, so a relative path that repeats the end of the working folder's own path makes a nested copy of it. A check for that would have saved one task 22 calls here. It is not built.
+- **A wrong relative path can succeed.** `Write` makes the folders a path names, so a relative path that repeats the end of the working folder's own path makes a nested copy of it. A check for that would have saved one task 22 calls here. It was built afterwards: [`wrong-paths.md`](wrong-paths.md).
 - **Whether the place of the text changes how the model works** is not known from one run each. The planned run on a GPU server can repeat both placements several times, with larger models too.
 - **The tasks' folders have long paths,** ten folders deep, from the benchmark's temporary folder. Whether the model slips less on a short path was not tested.
 - A fork and its parent are one conversation. When their shared checkpoints are gone, turning from one to the other can read everything again.

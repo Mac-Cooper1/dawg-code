@@ -311,7 +311,22 @@ describe("Grep file selection", () => {
   it("reports a missing path as an error", async () => {
     const out = await run({ pattern: "x", path: "missing" });
     expect(out.isError).toBe(true);
-    expect(text(out)).toContain("does not exist");
+    expect(text(out)).toBe(`The path ${path.join(root, "missing")} does not exist.`);
+  });
+
+  it("names the working directory for a path that is only its end", async () => {
+    await tree({ "src/a.ts": "needle\n" });
+    const short = `/${path.basename(root)}`;
+    expect(text(await run({ pattern: "needle", path: short }))).toBe(
+      `The path ${short} does not exist. The working directory is ${root}.\nCall Grep again without path to search it.`,
+    );
+    expect(text(await run({ pattern: "needle", path: `${short}/src` }))).toBe(
+      `The path ${short}/src does not exist.\nCall Grep again with path "${root}/src".`,
+    );
+    // A folder made up for the project, whatever the project's own folder is called.
+    expect(text(await run({ pattern: "needle", path: "/dawg-no-such-root" }))).toBe(
+      `The path /dawg-no-such-root does not exist. The working directory is ${root}.\nCall Grep again without path to search it.`,
+    );
   });
 
   it("says how to get ripgrep when it cannot be found", async () => {

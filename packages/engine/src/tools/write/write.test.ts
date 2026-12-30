@@ -262,12 +262,139 @@ describe("Write", () => {
     );
   });
 
+  it("says which folder is missing when the folders of a new file cannot be made", async () => {
+    // A link to nowhere: making the folder fails as it does for a folder at the root of the
+    // disk, which a test cannot try.
+    const { dir, ctx } = await setup();
+    await symlink(path.join(dir, "nowhere"), path.join(dir, "gone"));
+    const out = await writeTool.execute({ file_path: "gone/a.txt", content: "x" }, ctx);
+    expect(out.isError).toBe(true);
+    expect(text(out, dir)).toBe(
+      "Cannot create <dir>/gone/a.txt: the directory <dir>/gone does not exist and could not be made.",
+    );
+  });
+
+  it("answers a folder that may not be written to as before, with no guess", async () => {
+    // A real folder outside the working directory: the path was most likely meant as it stands.
+    const { dir, ctx } = await setup();
+    const project = path.join(dir, "project");
+    await mkdir(path.join(project, "notes"), { recursive: true });
+    await mkdir(path.join(dir, "locked"));
+    await chmod(path.join(dir, "locked"), 0o555);
+    const inside = { ...ctx, cwd: project, workingDirectories: [project] };
+    const out = await writeTool.execute(
+      { file_path: path.join(dir, "locked/other/notes/a.txt"), content: "x" },
+      inside,
+    );
+    await chmod(path.join(dir, "locked"), 0o755);
+    expect(text(out, dir)).toBe("Permission denied: cannot write <dir>/locked/other/notes/a.txt.");
+  });
+
   it("reports the resolved path as an edit for permission checks", async () => {
     const { dir, ctx } = await setup();
     expect(writeTool.permission({ file_path: "out/x.txt", content: "" }, ctx)).toEqual({
       kind: "edit",
       paths: [path.join(dir, "out/x.txt")],
     });
+  });
+});
+
+describe("Write's refusal of a path that repeats the working directory", () => {
+  /** The folder's own name and its parent's: the end of the working directory's path. */
+  const end = (dir: string) => `${path.basename(path.dirname(dir))}/${path.basename(dir)}`;
+  const refuse = (ctx: ToolContext, file_path: string) =>
+    writeTool.refuse?.({ file_path, content: "x\n" }, ctx);
+  /**
+   * The result's text as it is. These paths hold the working directory's own names twice, and
+   * where the temporary folder is two names deep (/tmp/x on Linux) that is its whole path twice:
+   * `text` would turn both into "<dir>".
+   */
+  const plain = (out: ToolOutput) =>
+    out.content.map((p) => (p.type === "text" ? p.text : "")).join("\n");
+
+  it("refuses a new file whose path starts with the working directory's end", async () => {
+    const { dir, ctx } = await setup();
+    await mkdir(path.join(dir, "notes"));
+    expect(await refuse(ctx, `${end(dir)}/notes/pace.py`)).toBe(
+      [
+        `Nothing was written: wrong path. A relative path already starts in the working directory, ${dir}, and this one repeats the end of it.`,
+        `Call Write again with file_path "${dir}/notes/pace.py".`,
+        "If the nested folders are what you want, give their full absolute path.",
+      ].join("\n"),
+    );
+    // The path with only its first "/" left off, and the absolute form of the same slip.
+    expect(await refuse(ctx, `${dir.slice(1)}/answer.txt`)).toContain(
+      `Call Write again with file_path "${dir}/answer.txt".`,
+    );
+    expect(await refuse(ctx, `/${path.basename(dir)}/notes/pace.py`)).toContain(
+      `Call Write again with file_path "${dir}/notes/pace.py".`,
+    );
+    expect(await readdir(dir)).toEqual(["notes"]);
+  });
+
+  it("has nothing against other new files, or a file that is there", async () => {
+    const { dir, ctx } = await setup();
+    expect(await refuse(ctx, "notes/pace.py")).toBeNull();
+    expect(await refuse(ctx, path.join(dir, "notes/pace.py"))).toBeNull();
+    expect(await refuse(ctx, "")).toBeNull();
+    // One repeated name with nothing to say it is a slip: a folder named after its project.
+    expect(await refuse(ctx, `${path.basename(dir)}/__init__.py`)).toBeNull();
+    // A path that is only the working directory's end names no file.
+    expect(await refuse(ctx, end(dir))).toContain("names the working directory itself");
+    // A nested folder that exists is a place like any other, and so is a file in it.
+    await mkdir(path.join(dir, end(dir)), { recursive: true });
+    expect(await refuse(ctx, `${end(dir)}/new.txt`)).toBeNull();
+    await writeFile(path.join(dir, end(dir), "old.txt"), "old\n");
+    expect(await refuse(ctx, `${end(dir)}/old.txt`)).toBeNull();
+  });
+
+  it("is asked before the call runs: the run itself writes where it is told", async () => {
+    // The person's own answer to a permission request may set such a path; that one is theirs.
+    const { dir, ctx } = await setup();
+    const out = await writeTool.execute({ file_path: `${end(dir)}/kept.txt`, content: "x\n" }, ctx);
+    expect(out.isError).toBeFalsy();
+    expect(await readFile(path.join(dir, end(dir), "kept.txt"), "utf8")).toBe("x\n");
+    expect(plain(out)).toBe(
+      [
+        `Created ${dir}/${end(dir)}/kept.txt (1 line).`,
+        `Note: ${dir}/${end(dir)} is a new folder, and it repeats the end of the working directory's own path. If you meant ${dir}/kept.txt, write the file there and delete this one.`,
+      ].join("\n"),
+    );
+  });
+
+  it("writes into a folder the project has, though the next one repeats the working directory", async () => {
+    // src/app/page.tsx in a project at …/src/app that has a src/ folder: an ordinary path.
+    const { dir, ctx } = await setup();
+    const first = end(dir).split("/")[0] as string;
+    await mkdir(path.join(dir, first));
+    expect(await refuse(ctx, `${end(dir)}/page.tsx`)).toBeNull();
+    const out = await writeTool.execute({ file_path: `${end(dir)}/page.tsx`, content: "x\n" }, ctx);
+    expect(plain(out)).toBe(
+      [
+        `Created ${dir}/${end(dir)}/page.tsx (1 line).`,
+        `Note: ${dir}/${end(dir)} is a new folder, and it repeats the end of the working directory's own path. If you meant ${dir}/page.tsx, write the file there and delete this one.`,
+      ].join("\n"),
+    );
+    const next = await writeTool.execute({ file_path: `${end(dir)}/layout.tsx`, content: "" }, ctx);
+    expect(plain(next)).toBe(`Created ${dir}/${end(dir)}/layout.tsx (0 lines).`);
+  });
+
+  it("creates a file in a new folder named as the working directory, and says so once", async () => {
+    // One repeated name with nothing to say it is a slip: a folder named after its project.
+    const { dir, ctx } = await setup();
+    const name = path.basename(dir);
+    expect(await refuse(ctx, `${name}/__init__.py`)).toBeNull();
+    const first = await writeTool.execute({ file_path: `${name}/__init__.py`, content: "" }, ctx);
+    expect(text(first, dir)).toBe(
+      [
+        `Created <dir>/${name}/__init__.py (0 lines).`,
+        `Note: <dir>/${name} is a new folder, and it repeats the end of the working directory's own path. If you meant <dir>/__init__.py, write the file there and delete this one.`,
+      ].join("\n"),
+    );
+    const second = await writeTool.execute({ file_path: `${name}/core.py`, content: "" }, ctx);
+    expect(text(second, dir)).toBe(`Created <dir>/${name}/core.py (0 lines).`);
+    const other = await writeTool.execute({ file_path: "fresh/a.py", content: "" }, ctx);
+    expect(text(other, dir)).toBe("Created <dir>/fresh/a.py (0 lines).");
   });
 });
 

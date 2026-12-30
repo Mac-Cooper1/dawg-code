@@ -492,6 +492,11 @@ async function settle(
     approvedWorkflow = workflowOf(query);
     let decision: PermissionDecision = host.permissions.decide(query, state);
     if (decision.behavior === "deny") return textResult(decision.message, "denied", true);
+    // Added (wrong paths): a call the tool can tell is a slip fails here, before anyone (the
+    // person, a hook or auto mode's judge) is asked to allow it. A call the rules or the mode
+    // deny has been denied above. It never ran, so PostToolUseFailure hooks do not hear of it.
+    const refusal = await refusalOf(tool, input, host);
+    if (refusal !== null) return textResult(refusal, "error", true);
     // A hook's allow skips the prompt the mode would show, and only that one; its ask makes one.
     // Neither gets past a deny.
     if (
@@ -901,6 +906,20 @@ async function settle(
       : { read: output.touched?.read ?? [], written: output.touched?.written ?? [] },
     durationMs,
   };
+}
+
+/** What the tool says against running this call at all (`ToolDefinition.refuse`), or null. */
+async function refusalOf(
+  tool: AnyTool,
+  input: Record<string, unknown>,
+  host: ExecutorHost,
+): Promise<string | null> {
+  if (tool.refuse === undefined) return null;
+  try {
+    return await tool.refuse(input, host.probeContext());
+  } catch {
+    return null;
+  }
 }
 
 /** The files a call that can change things says it will change; none for anything else. */

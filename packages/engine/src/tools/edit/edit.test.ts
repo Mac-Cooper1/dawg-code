@@ -6,6 +6,7 @@ import {
   readFile,
   rm,
   stat,
+  symlink,
   truncate,
   writeFile,
 } from "node:fs/promises";
@@ -373,6 +374,50 @@ describe("Edit: input mistakes", () => {
     expect(out.isError).toBe(true);
     expect(text(out, dir)).toMatchInlineSnapshot(
       `"old_string is empty, but <dir>/f.txt is not. To insert text, put the line next to where it goes in old_string, and that line plus your new text in new_string. To replace the whole file, use Write."`,
+    );
+  });
+
+  it("refuses to create a file whose path repeats the working directory's end", async () => {
+    const { dir, ctx } = await setup();
+    const end = `${path.basename(path.dirname(dir))}/${path.basename(dir)}`;
+    const refuse = (input: Partial<EditInput>) =>
+      editTool.refuse?.({ file_path: "f.txt", old_string: "", new_string: "x", ...input }, ctx);
+    expect(await refuse({ file_path: `${end}/new.txt` })).toContain(
+      `Call Edit again with file_path "${dir}/new.txt".`,
+    );
+    // One repeated name alone is created as written, and the result says where it went.
+    const name = path.basename(dir);
+    const made = await edit(ctx, { file_path: `${name}/new.txt`, old_string: "", new_string: "x" });
+    expect(text(made, dir)).toBe(
+      [
+        `Created <dir>/${name}/new.txt (1 line).`,
+        `Note: <dir>/${name} is a new folder, and it repeats the end of the working directory's own path. If you meant <dir>/new.txt, write the file there and delete this one.`,
+      ].join("\n"),
+    );
+    // Only a call that would create the file: one that changes text fails as a missing file.
+    expect(await refuse({ file_path: `${end}/new.txt`, old_string: "a" })).toBeNull();
+    expect(await refuse({ file_path: "new.txt" })).toBeNull();
+    await writeFile(path.join(dir, "main.py"), "x");
+    const out = await edit(ctx, { file_path: `${end}/main.py`, old_string: "x", new_string: "y" });
+    // The text as it is: where the temporary folder is two names deep (/tmp/x on Linux), this
+    // path is its whole path twice, and `text` would turn both into "<dir>".
+    expect(out.content.map((p) => (p.type === "text" ? p.text : "")).join("\n")).toBe(
+      [
+        `File does not exist: ${dir}/${end}/main.py`,
+        `The directory ${dir}/${path.dirname(end)} does not exist either.`,
+        `Did you mean ${dir}/main.py?`,
+        "To create a new file, use Write.",
+      ].join("\n"),
+    );
+  });
+
+  it("says which folder is missing when it cannot make the folders of a new file", async () => {
+    const { dir, ctx } = await setup();
+    await symlink(path.join(dir, "nowhere"), path.join(dir, "gone"));
+    const out = await edit(ctx, { file_path: "gone/a.txt", old_string: "", new_string: "x" });
+    expect(out.isError).toBe(true);
+    expect(text(out, dir)).toBe(
+      "Cannot create <dir>/gone/a.txt: the directory <dir>/gone does not exist and could not be made.",
     );
   });
 

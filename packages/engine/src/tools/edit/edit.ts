@@ -8,7 +8,6 @@ import {
   describeFsError,
   displayLines,
   encodeText,
-  errorCode,
   fileTracker,
   formatBytes,
   formatNumberedLines,
@@ -16,14 +15,23 @@ import {
   LINE_NUMBER_SEPARATOR,
   listNumbers,
   makeParents,
+  newFileRefusal,
+  newFolderNote,
   plural,
   probePath,
   readWholeFile,
+  repeatedFolderToBe,
   resolveToolPath,
   splitModelLines,
   writeWholeFile,
 } from "../files/index.ts";
-import { directoryMessage, errorResult, missingFileMessage, textParts } from "../files/messages.ts";
+import {
+  cannotMakeFoldersMessage,
+  directoryMessage,
+  errorResult,
+  missingFileMessage,
+  textParts,
+} from "../files/messages.ts";
 import { describeRegionDifferences, findClosestRegion } from "./closest.ts";
 import { describeIndentStyle } from "./indent.ts";
 import { type Differences, FileText, type MatchPlan, type MatchStep, planEdit } from "./match.ts";
@@ -83,6 +91,12 @@ export const editTool: ToolDefinition<EditInput> = {
   permission(input, ctx) {
     return { kind: "edit", paths: [resolveToolPath(input.file_path, ctx.cwd)] };
   },
+  // As Write's: an empty old_string creates the file when it is missing.
+  async refuse(input, ctx) {
+    if (input.old_string !== "" || input.file_path.trim() === "") return null;
+    const probe = await probePath(resolveToolPath(input.file_path, ctx.cwd));
+    return probe.kind === "missing" ? newFileRefusal("Edit", input.file_path, ctx) : null;
+  },
   execute: executeEdit,
 };
 
@@ -109,7 +123,7 @@ async function executeEdit(input: EditInput, ctx: ToolContext): Promise<ToolOutp
 async function editPath(filePath: string, input: EditInput, ctx: ToolContext): Promise<ToolOutput> {
   const probe = await probePath(filePath);
   if (probe.kind === "missing") {
-    if (input.old_string === "") return createFile(filePath, input.new_string, ctx);
+    if (input.old_string === "") return createFile(filePath, input, ctx);
     const missing = await missingFileMessage(filePath, input.file_path, ctx.workingDirectories);
     return errorResult(`${missing}\nTo create a new file, use Write.`);
   }
@@ -222,19 +236,18 @@ async function editPath(filePath: string, input: EditInput, ctx: ToolContext): P
 
 async function createFile(
   filePath: string,
-  content: string,
+  input: EditInput,
   ctx: ToolContext,
 ): Promise<ToolOutput> {
+  const content = input.new_string;
+  // As Write: a new folder that repeats the working directory's end is said in the result.
+  const note = newFolderNote(await repeatedFolderToBe(input.file_path, ctx), ctx);
   try {
     // Phase 6, milestone 3: a dawg's through its sandbox.
     await makeParents(ctx, path.dirname(filePath));
   } catch (error) {
-    const code = errorCode(error);
-    if (code === "EEXIST" || code === "ENOTDIR") {
-      return errorResult(
-        `Cannot create ${filePath}: part of its directory path is a file, not a directory.`,
-      );
-    }
+    const said = await cannotMakeFoldersMessage(error, filePath, input.file_path, ctx, "Edit");
+    if (said !== null) return errorResult(said);
     throw error;
   }
   ctx.signal.throwIfAborted();
@@ -247,8 +260,9 @@ async function createFile(
     "write",
     true,
   );
+  const created = `Created ${filePath} (${plural(totalLines, "line")}).`;
   const output: ToolOutput = {
-    content: textParts(`Created ${filePath} (${plural(totalLines, "line")}).`),
+    content: textParts(note === null ? created : `${created}\n${note}`),
     display: buildDiffDisplay(filePath, null, content),
     touched: { written: [filePath] },
   };

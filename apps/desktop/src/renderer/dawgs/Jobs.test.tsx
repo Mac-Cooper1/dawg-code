@@ -80,11 +80,13 @@ describe.each(THEMES)("a dawg's jobs (%s)", (theme) => {
     expect(weekly).toHaveTextContent("Every Monday at 09:00");
     expect(within(weekly).getByText("0 9 * * 1")).toBeInTheDocument();
     expect(weekly).toHaveTextContent("Have Moose try the one that matters most on a branch");
-    expect(fact(weekly, "Next")).toMatch(/^(Today|Tomorrow|\w+day \d+ \w+), 09:00$/);
+    // The year is shown when the day is in another year: next Monday's, in the last week of
+    // December, and the approval's, in the first weeks of January.
+    expect(fact(weekly, "Next")).toMatch(/^(Today|Tomorrow|\w+day \d+ \w+( \d{4})?), 09:00$/);
     expect(fact(weekly, "Last")).toMatch(/^Finished, .+Open the report$/);
     expect(fact(weekly, "Mode")).toBe("Ask first");
     expect(weekly).toHaveTextContent(
-      /You approved it on \w+day \d+ \w+, in the chat “Weekly checks”\./,
+      /You approved it on \w+day \d+ \w+( \d{4})?, in the chat “Weekly checks”\./,
     );
     expect(within(weekly).getByRole("button", { name: "Run now" })).toBeEnabled();
     expect(within(weekly).getByRole("button", { name: "Pause" })).toBeInTheDocument();
