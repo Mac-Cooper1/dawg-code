@@ -182,6 +182,9 @@ export class DawgRole {
   /** The dawg's mode, as this chat last took it. */
   #mode: Dawg["mode"];
   #state: ChatState;
+  /** The write of `#state` under way, or the last one done; and the one after it, not begun yet. */
+  #keeping: Promise<void> = Promise.resolve();
+  #keepNext: Promise<void> | null = null;
   #used: boolean;
   /** The digest of the index that `memory` shows. */
   #shown = digestOf("");
@@ -659,9 +662,33 @@ export class DawgRole {
     await logSummary(this.#dataRoot, this.#memoryDir, entry).catch(() => {});
   }
 
-  /** Kept for the next opening. Without it that one makes its start again, so no failure counts. */
-  async keep(): Promise<void> {
-    if (this.#narrowed || !this.#used) return;
-    await writeChatState(this.#sessionDir, this.#state).catch(() => {});
+  /**
+   * Kept for the next opening. Without it that one makes its start again, so no failure counts.
+   *
+   * One write at a time, each of the state as it is when the write begins. Two at once could land
+   * in either order, and the older one would stay: a chat that planned by itself would open again
+   * as if it had not. Resolves once the write of the state as it is now has ended.
+   */
+  keep(): Promise<void> {
+    if (this.#narrowed || !this.#used) return Promise.resolve();
+    // One that has not begun takes the state as it is when it does: this change goes with it.
+    if (this.#keepNext !== null) return this.#keepNext;
+    const next = this.#keeping.then(() => {
+      this.#keepNext = null;
+      return writeChatState(this.#sessionDir, this.#state).catch(() => {});
+    });
+    this.#keepNext = next;
+    this.#keeping = next;
+    return next;
+  }
+
+  /**
+   * Resolves once every write asked for so far has ended. The chat's session waits for it before it
+   * lets go of its transcript, so whoever opens the chat next, here or in another process, reads
+   * the state it was left in: not every change waits for its write (a chat that goes into plan
+   * mode by itself does not).
+   */
+  kept(): Promise<void> {
+    return this.#keeping;
   }
 }

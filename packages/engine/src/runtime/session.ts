@@ -3646,6 +3646,10 @@ export class SessionRuntime {
         .stopAll()
         .catch(() => {});
       await this.#saveSidecar();
+      // Phase 6: what a chat keeps beside its transcript is on disk before the transcript is let
+      // go. Going into plan mode by itself does not wait for that write, so a chat closed just
+      // then opened again in its dawg's mode, with its plan still waiting to be answered.
+      await this.#dawg?.kept();
       this.#log.close();
       await this.#writer.close();
       this.#ctx.onClosed(this);
