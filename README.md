@@ -10,6 +10,16 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/Mac-Cooper1/dawg-code/releases/latest/download/dawg-code-arm64.dmg"><img src="docs/images/download-apple-silicon.svg" alt="Download Dawg Code for a Mac with Apple silicon" width="248" height="56"></a>
+  &nbsp;
+  <a href="https://github.com/Mac-Cooper1/dawg-code/releases/latest/download/dawg-code-x64.dmg"><img src="docs/images/download-intel.svg" alt="Download Dawg Code for an Intel Mac" width="248" height="56"></a>
+</p>
+
+<p align="center">
+  <sub>macOS 14 or later · <a href="#install">Which one is for my Mac?</a> · Not signed yet: <a href="#opening-an-unsigned-build">how to open it</a></sub>
+</p>
+
+<p align="center">
   <a href="https://github.com/Mac-Cooper1/dawg-code/actions/workflows/ci.yml"><img src="https://github.com/Mac-Cooper1/dawg-code/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/licence-Apache--2.0-blue" alt="Licence: Apache-2.0"></a>
   <img src="https://img.shields.io/badge/macOS-14%2B-black?logo=apple" alt="macOS 14 or later">
@@ -33,7 +43,7 @@
 </picture>
 
 > [!NOTE]
-> **Early development.** The app builds and runs from source, and CI builds unsigned test copies. No release is published yet. Expect rough edges and changes.
+> **Early development.** Releases are not signed yet, so macOS needs one extra step before it opens the app: see [Opening an unsigned build](#opening-an-unsigned-build). Expect rough edges and changes.
 
 Dawg Code is an independent project. It is not affiliated with, endorsed by, or sponsored by Anthropic. "Claude" and "Claude Code" are trademarks of Anthropic, PBC.
 
@@ -126,14 +136,14 @@ Downloads go to the shared Hugging Face cache (`~/.cache/huggingface/hub`), so o
 
 ## Install
 
-No release is published yet. When the first one is, it will be on the [releases page](https://github.com/Mac-Cooper1/dawg-code/releases). Until then the app can be built from source (see [Development](#development)).
+Download the newest release for your Mac. Apple menu → About This Mac shows "Chip" on Apple silicon and "Processor" on Intel.
 
-Pick the file for your Mac. Apple menu → About This Mac shows "Chip" on Apple silicon and "Processor" on Intel.
+| Your Mac      | Download                                                                                                       | What it does                                                                                |
+| ------------- | -------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| Apple silicon | [`dawg-code-arm64.dmg`](https://github.com/Mac-Cooper1/dawg-code/releases/latest/download/dawg-code-arm64.dmg) | Downloads models and runs them on the Mac.                                                  |
+| Intel         | [`dawg-code-x64.dmg`](https://github.com/Mac-Cooper1/dawg-code/releases/latest/download/dawg-code-x64.dmg)     | Best-effort. It connects to a model on another computer. Catalog models need Apple silicon. |
 
-| Your Mac      | File                            | What it does                                                                                |
-| ------------- | ------------------------------- | ------------------------------------------------------------------------------------------- |
-| Apple silicon | `dawg-code-<version>-arm64.dmg` | Downloads models and runs them on the Mac.                                                  |
-| Intel         | `dawg-code-<version>-x64.dmg`   | Best-effort. It connects to a model on another computer. Catalog models need Apple silicon. |
+Each link always fetches the newest release, betas aside. The [releases page](https://github.com/Mac-Cooper1/dawg-code/releases) has every release's notes, the earlier versions and the betas.
 
 Both need macOS 14 or later. Every Apple silicon Mac gets a catalog model: an 8 GB Mac runs a small one, and more memory brings larger, more capable models. You can also add a model file of your own or connect to a server.
 
@@ -151,7 +161,7 @@ Until builds are signed and notarized, Gatekeeper refuses a downloaded copy, say
 
 - Or try to open the app once, then choose Open Anyway in System Settings → Privacy & Security.
 
-Do this only for a copy you downloaded from this repository. Each release lists its files' SHA-256 sums in `SHA256SUMS.txt`; compare yours first (`shasum -a 256 <file>`).
+Do this only for a copy you downloaded from this repository. Each release lists its files' SHA-256 sums in `SHA256SUMS.txt` (the newest release's is [here](https://github.com/Mac-Cooper1/dawg-code/releases/latest/download/SHA256SUMS.txt)); compare yours first (`shasum -a 256 <file>`).
 
 An unsigned copy does not update itself. A signed one in Applications does, on the Stable or Beta channel you pick in Settings → General → Updates.
 
@@ -252,7 +262,7 @@ Dawg Code is built in phases ([PLAN.md](PLAN.md), section 9). The model layer, t
 
 Not there yet:
 
-- **A published release.** Builds stay unsigned until Developer ID signing is set up, and a draft is published by a person, not by CI.
+- **Signed builds.** Releases are unsigned until Developer ID signing is set up. Until then macOS needs an extra step to open the app, and the app does not update itself.
 - **`dawg` outside a checkout.** The app does not install the command, and `@dawg/sdk` is not on npm.
 - **Auto mode's numbers.** Auto mode is experimental. Its accuracy on a real model has not been measured yet.
 

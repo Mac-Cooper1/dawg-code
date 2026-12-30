@@ -5,6 +5,12 @@ name: Release
 # both Macs as CI's `package` job does, runs the packaged-app test on each, and drafts a release
 # with the .dmg and .zip files, their SHA-256 sums and generated notes.
 #
+# In a release the two .dmg files carry no version (dawg-code-arm64.dmg, dawg-code-x64.dmg), so
+# one address always fetches the newest release's:
+#   https://github.com/<owner>/<repo>/releases/latest/download/dawg-code-<arch>.dmg
+# The README's download buttons point there. The .zip files keep the version in their names: the
+# update feeds look them up by it (apps/desktop/packaging/update-feed.ts).
+#
 # It never publishes. A person reads the draft and publishes it on GitHub. Run again for the
 # same tag, it replaces the draft's files and notes; once the tag's release is published, it
 # stops before building anything.
@@ -213,7 +219,10 @@ jobs:
           pattern: dawg-code-macos-*
           path: release
           merge-multiple: true
-      - name: Check that both Macs' files are here, and sum them
+      # The .dmg is the file a person downloads, so it drops the version and has the same name in
+      # every release (see the top of this file). The .zip keeps electron-builder's name.
+      # apps/desktop/packaging/release-files.test.ts runs this step and the next one.
+      - name: Check that both Macs' files are here, name the downloads, and sum them
         working-directory: release
         env:
           VERSION: ${{ needs.plan.outputs.version }}
@@ -228,20 +237,30 @@ jobs:
               fi
             done
           done
+          for arch in arm64 x64; do
+            mv "dawg-code-$VERSION-$arch.dmg" "dawg-code-$arch.dmg"
+          done
           sha256sum dawg-code-* > SHA256SUMS.txt
           cat SHA256SUMS.txt
+      # The download links name this release's own files, so an older release's notes still lead
+      # to that release.
       - name: Write the notes that go above the generated ones
         env:
           SIGNED: ${{ needs.plan.outputs.signed }}
+          TAG: ${{ github.ref_name }}
         run: |
+          project="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          downloads="$project/releases/download/$TAG"
           {
+            echo "**Download:** [Mac with Apple silicon]($downloads/dawg-code-arm64.dmg) · [Intel Mac]($downloads/dawg-code-x64.dmg)"
+            echo
             if [ "$SIGNED" = "true" ]; then
               echo "Signed with a Developer ID and notarized by Apple."
             else
-              echo "**This build is not signed or notarized.** macOS will not open it with a double-click the first time. The README's Install section says how to open an unsigned build on your own Mac."
+              echo "**This build is not signed or notarized.** macOS will not open it with a double-click the first time. The README says [how to open an unsigned build]($project#opening-an-unsigned-build) on your own Mac."
             fi
             echo
-            echo "Download \`arm64\` for a Mac with Apple silicon and \`x64\` for an Intel Mac. SHA256SUMS.txt lists each file's SHA-256."
+            echo "The \`.zip\` files are for the app's updater. SHA256SUMS.txt lists each file's SHA-256."
           } > "$RUNNER_TEMP/notes.md"
       # A draft only: publishing is a person's choice, made on GitHub. A re-run updates this
       # tag's draft rather than making a second one, and never touches a published release.

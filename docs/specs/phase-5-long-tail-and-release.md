@@ -104,7 +104,7 @@ As built (2026-12-05, round 5), `.github/workflows/release.yml`, not yet run:
 - **On a `v*` tag**, three jobs run. The top-level permission is `contents: read`, and checkouts keep no credentials. `plan` and `package`, the jobs that read the signing secrets, run in the `release` environment.
   1. `plan` refuses a tag that is not `v` plus `apps/desktop/package.json`'s version. It also decides whether to sign: only whether each secret is set leaves that step.
   2. `package` repeats CI's `package` job for arm64 (`macos-latest`) and x64 (`macos-15-intel`), with `fail-fast` on and a 60-minute limit for notarization. Unsigned builds run `package:<arch>`. Signed builds run `packaging/package.ts --arch <arch> --sign`, then `codesign --verify --deep --strict`, `spctl --assess` and `stapler validate`. Both run `e2e/packaged.spec.ts` against the build and keep the `.dmg` and `.zip`.
-  3. `draft` is the only job with `contents: write`. It checks that all four files are there, writes `SHA256SUMS.txt`, and runs `gh release create --draft --verify-tag --generate-notes`. The notes above the generated ones say whether the build is signed; an unsigned one points to the README's steps. It never publishes.
+  3. `draft` is the only job with `contents: write`. It checks that all four files are there, drops the version from the two `.dmg` names (`dawg-code-<arch>.dmg`), writes `SHA256SUMS.txt`, and runs `gh release create --draft --verify-tag --generate-notes`. A disk image then has the same name in every release, so `releases/latest/download/dawg-code-<arch>.dmg` always fetches the newest release's; the `.zip` files keep the version, which the update feeds look them up by. The notes above the generated ones start with a download link for each Mac and say whether the build is signed; an unsigned one links to the README's steps. `packaging/release-files.test.ts` runs the two steps on stand-in files and checks the README's links against the names. It never publishes.
   - A re-run for the same tag looks for the tag's release first. A draft gets this run's files (`gh release upload --clobber`) and notes, so there is never a second draft. A published release stops the run: `plan` checks before anything is built, and `draft` again before it writes.
   - `package` installs without `cache: pnpm`: a release builds from the lockfile alone, never from a cache another workflow saved.
 - **Signing** (`packaging/signing.ts`) changes nothing unless `--sign` is given.
@@ -182,7 +182,7 @@ As built (2026-12-05, round 5):
 As built (2026-12-05, round 5):
 
 - **README.md.**
-  - An Install section: which file for which Mac, macOS 14, and dragging the app to Applications.
+  - Two download buttons at the top (`docs/images/download-*.svg`), and an Install section: which file for which Mac, macOS 14, and dragging the app to Applications. The buttons and the section's links fetch the newest release's disk image.
   - Opening an unsigned build, with `xattr -dr com.apple.quarantine` or Open Anyway, only for a copy from this repository, with the release's `SHA256SUMS.txt` to check it.
   - The Intel build on an Apple silicon Mac.
   - The not-affiliated statement, moved up under Status, and links to the documents.
