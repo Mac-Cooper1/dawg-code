@@ -23,7 +23,7 @@ Leave out real keys and tokens. We will reply in the advisory, work with you on 
 
 ## Supported versions
 
-No release has been published yet. Until one is, report issues against the `main` branch. Once releases exist, fixes go into the latest release.
+Fixes go into the latest release. Report an issue against that release or the `main` branch.
 
 ## Scope
 
@@ -50,11 +50,11 @@ Until builds are signed and notarized, macOS cannot confirm who made them, and G
 
 Until then:
 
-- Download Dawg Code only from this repository: the [releases page](https://github.com/Mac-Cooper1/dawg-code/releases), once a release is published, or the artifacts of this repository's CI.
+- Download Dawg Code only from this repository: the [releases page](https://github.com/Mac-Cooper1/dawg-code/releases), the README's download buttons, which fetch the newest release from it, or the artifacts of this repository's CI.
 - Each release lists its files' SHA-256 sums in `SHA256SUMS.txt`. Compare yours before you open it:
 
   ```sh
-  shasum -a 256 dawg-code-<version>-arm64.dmg
+  shasum -a 256 dawg-code-arm64.dmg
   ```
 
 ## Diagnostics and your data

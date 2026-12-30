@@ -137,7 +137,7 @@ CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) runs on every pull req
 
 CI uses no secrets.
 
-The release workflow ([.github/workflows/release.yml](.github/workflows/release.yml)) runs on a `v*` tag. It refuses a tag that does not match `apps/desktop/package.json`'s version, packages and tests both Macs' builds as the `package` job does, and drafts a GitHub release with the `.dmg` and `.zip` files, their SHA-256 sums and generated notes. It never publishes: a person does. It signs and notarizes only when every signing secret is set (see [Releasing](#releasing)); otherwise the build is unsigned and the draft says so. Only the job that makes the draft can write to the repository.
+The release workflow ([.github/workflows/release.yml](.github/workflows/release.yml)) runs on a `v*` tag. It refuses a tag that does not match `apps/desktop/package.json`'s version, packages and tests both Macs' builds as the `package` job does, and drafts a GitHub release with the `.dmg` and `.zip` files, their SHA-256 sums and generated notes. In a release the two `.dmg` files carry no version in their names (`dawg-code-arm64.dmg`, `dawg-code-x64.dmg`), so the README's download buttons, which point at `releases/latest/download/<name>`, always fetch the newest release. The `.zip` files keep the version: the update feeds look them up by it. It never publishes: a person does. It signs and notarizes only when every signing secret is set (see [Releasing](#releasing)); otherwise the build is unsigned and the draft says so. Only the job that makes the draft can write to the repository.
 
 Contributions are made under the project's licence, Apache-2.0 (see section 5 of [LICENSE](LICENSE)).
 

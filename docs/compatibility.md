@@ -286,7 +286,7 @@ Source: [Phase 5](specs/phase-5-long-tail-and-release.md), Part A. These rows ar
 
 | Feature      | Claude Code | Dawg Code         | Notes                                                                                                                                                                           |
 | ------------ | ----------- | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Packages     | —           | Supported         | Unsigned `.dmg` and `.zip` for Apple silicon and, best-effort, Intel, built by CI on every pull request. No release is published yet.                                           |
+| Packages     | —           | Supported         | Unsigned `.dmg` and `.zip` for Apple silicon and, best-effort, Intel. CI builds them on every pull request, and each release carries them.                                      |
 | Code signing | —           | Planned (Phase 5) | The settings are written and switched off.                                                                                                                                      |
 | Notarization | —           | Planned (Phase 5) |                                                                                                                                                                                 |
 | Auto-update  | —           | Partly supported  | Stable and beta channels, from feeds on GitHub Releases. Only a signed copy in Applications checks. No signed build is published yet, so it has not run against a real release. |

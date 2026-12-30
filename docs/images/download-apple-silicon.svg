@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="248" height="56" viewBox="0 0 248 56" role="img" aria-labelledby="title">
+  <title id="title">Download Dawg Code for a Mac with Apple silicon</title>
+  <rect x="0.5" y="0.5" width="247" height="55" rx="10" fill="#c8f03c" stroke="#97ba12"/>
+  <g fill="none" stroke="#151a00" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M30 16v17"/>
+    <path d="M23 26.5l7 7 7-7"/>
+    <path d="M21 40h18"/>
+  </g>
+  <g fill="#151a00" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif">
+    <text x="56" y="25" font-size="15" font-weight="600">Download for Mac</text>
+    <text x="56" y="42" font-size="12" fill-opacity="0.82">Apple silicon (M1 or later)</text>
+  </g>
+</svg>

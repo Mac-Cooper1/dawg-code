@@ -50,7 +50,8 @@ export const CHANNELS: readonly UpdateChannel[] = ["stable", "beta"];
 /**
  * The name electron-builder gives a release file (its `artifactName`,
  * `dawg-code-${version}-${arch}.${ext}`): `dawg-code-1.2.0-arm64.zip`. The release workflow
- * checks for these names too; update-feed.test.ts checks the config still matches.
+ * checks for these names too, and then drops the version from the two disk images'
+ * (release-files.ts); update-feed.test.ts checks the config still matches.
  */
 export function artifactFileName(version: string, arch: UpdateArch, ext: "zip" | "dmg"): string {
   return `${ARTIFACT_NAME}-${version}-${arch}.${ext}`;

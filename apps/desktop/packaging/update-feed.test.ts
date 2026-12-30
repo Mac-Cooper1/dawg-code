@@ -35,7 +35,8 @@ function release(
     published_at: options.published === undefined ? "2026-12-01T10:00:00Z" : options.published,
     assets: (options.arches ?? ["arm64", "x64"]).flatMap((arch) => [
       { name: `dawg-code-${version}-${arch}.zip`, state: "uploaded", size: 1000 },
-      { name: `dawg-code-${version}-${arch}.dmg`, state: "uploaded", size: 1000 },
+      // A release's disk image carries no version (release-files.ts).
+      { name: `dawg-code-${arch}.dmg`, state: "uploaded", size: 1000 },
     ]),
   };
 }
